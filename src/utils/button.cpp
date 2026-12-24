@@ -1,0 +1,104 @@
+#include "utils/button.h"
+
+namespace
+{
+constexpr unsigned long DEBOUNCE_MS = 25;
+
+struct ButtonState
+{
+    uint8_t pin;
+    bool pressed = false;
+    bool holdReported = false;
+    unsigned long pressedAt = 0;
+};
+
+ButtonState buttons[] = {
+    {BTN_UP, false, false, 0},
+    {BTN_DOWN, false, false, 0},
+    {BTN_OK, false, false, 0}};
+ButtonEvent pendingEvents[8];
+uint8_t pendingHead = 0;
+uint8_t pendingTail = 0;
+unsigned long lastSample = 0;
+
+void queue_event(ButtonEvent event)
+{
+    const uint8_t next = (pendingTail + 1) % (sizeof(pendingEvents) / sizeof(pendingEvents[0]));
+    if (next != pendingHead)
+    {
+        pendingEvents[pendingTail] = event;
+        pendingTail = next;
+    }
+}
+
+ButtonEvent dequeue_event()
+{
+    if (pendingHead == pendingTail)
+        return EV_NONE;
+    ButtonEvent event = pendingEvents[pendingHead];
+    pendingHead = (pendingHead + 1) % (sizeof(pendingEvents) / sizeof(pendingEvents[0]));
+    return event;
+}
+}
+
+void init_buttons()
+{
+    pinMode(BTN_UP, INPUT_PULLUP);
+    pinMode(BTN_DOWN, INPUT_PULLUP);
+    pinMode(BTN_OK, INPUT_PULLUP);
+}
+
+ButtonEvent pull_button_event()
+{
+    const unsigned long now = millis();
+    if (now - lastSample >= DEBOUNCE_MS)
+    {
+        lastSample = now;
+
+        for (uint8_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); ++i)
+        {
+            ButtonState &button = buttons[i];
+            const bool pressed = digitalRead(button.pin) == LOW;
+            if (pressed != button.pressed)
+            {
+                button.pressed = pressed;
+                if (pressed)
+                {
+                    button.pressedAt = now;
+                    button.holdReported = false;
+                    queue_event(i == 0 ? EV_UP_DOWN : i == 1 ? EV_DOWN_DOWN : EV_OK_DOWN);
+                }
+                else
+                {
+                    queue_event(i == 0 ? EV_UP_UP : i == 1 ? EV_DOWN_UP : EV_OK_UP);
+                }
+            }
+            else if (pressed && !button.holdReported && now - button.pressedAt >= HOLD_TIME_MS)
+            {
+                button.holdReported = true;
+                queue_event(i == 0 ? EV_UP_HOLD : i == 1 ? EV_DOWN_HOLD : EV_OK_HOLD);
+            }
+        }
+    }
+    return dequeue_event();
+}
+
+void sleep_now()
+{
+    Serial.println("Going to sleep... Press any button to wake.");
+
+    while (digitalRead(BTN_UP) == LOW || digitalRead(BTN_OK) == LOW || digitalRead(BTN_DOWN) == LOW)
+        delay(20);
+    delay(100);
+
+    rtc_gpio_pullup_en((gpio_num_t)BTN_UP);
+    rtc_gpio_pullup_en((gpio_num_t)BTN_OK);
+    rtc_gpio_pullup_en((gpio_num_t)BTN_DOWN);
+    rtc_gpio_pulldown_dis((gpio_num_t)BTN_UP);
+    rtc_gpio_pulldown_dis((gpio_num_t)BTN_OK);
+    rtc_gpio_pulldown_dis((gpio_num_t)BTN_DOWN);
+
+    esp_sleep_enable_ext1_wakeup(WAKEUP_GPIO_MASK, ESP_EXT1_WAKEUP_ANY_LOW);
+    Serial.flush();
+    esp_deep_sleep_start();
+}
