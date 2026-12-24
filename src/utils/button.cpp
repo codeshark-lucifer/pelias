@@ -3,23 +3,26 @@
 namespace
 {
 constexpr unsigned long DEBOUNCE_MS = 25;
+constexpr unsigned long CHORD_WINDOW_MS = 150;
 
 struct ButtonState
 {
     uint8_t pin;
     bool pressed = false;
     bool holdReported = false;
+    bool pressEventReported = false;
     unsigned long pressedAt = 0;
 };
 
 ButtonState buttons[] = {
-    {BTN_UP, false, false, 0},
-    {BTN_DOWN, false, false, 0},
-    {BTN_OK, false, false, 0}};
+    {BTN_UP, false, false, false, 0},
+    {BTN_DOWN, false, false, false, 0},
+    {BTN_OK, false, false, false, 0}};
 ButtonEvent pendingEvents[8];
 uint8_t pendingHead = 0;
 uint8_t pendingTail = 0;
 unsigned long lastSample = 0;
+bool okDownComboReported = false;
 
 void queue_event(ButtonEvent event)
 {
@@ -66,17 +69,56 @@ ButtonEvent pull_button_event()
                 {
                     button.pressedAt = now;
                     button.holdReported = false;
-                    queue_event(i == 0 ? EV_UP_DOWN : i == 1 ? EV_DOWN_DOWN : EV_OK_DOWN);
+                    button.pressEventReported = false;
+                    if (i == 0)
+                    {
+                        queue_event(EV_UP_DOWN);
+                        button.pressEventReported = true;
+                    }
                 }
                 else
                 {
+                    if (i != 0 && !button.pressEventReported)
+                    {
+                        queue_event(i == 1 ? EV_DOWN_DOWN : EV_OK_DOWN);
+                        button.pressEventReported = true;
+                    }
                     queue_event(i == 0 ? EV_UP_UP : i == 1 ? EV_DOWN_UP : EV_OK_UP);
                 }
             }
-            else if (pressed && !button.holdReported && now - button.pressedAt >= HOLD_TIME_MS)
+            else if (pressed)
             {
-                button.holdReported = true;
-                queue_event(i == 0 ? EV_UP_HOLD : i == 1 ? EV_DOWN_HOLD : EV_OK_HOLD);
+                if (i != 0 && !button.pressEventReported && now - button.pressedAt >= CHORD_WINDOW_MS)
+                {
+                    queue_event(i == 1 ? EV_DOWN_DOWN : EV_OK_DOWN);
+                    button.pressEventReported = true;
+                }
+                if (!button.holdReported && now - button.pressedAt >= HOLD_TIME_MS)
+                {
+                    button.holdReported = true;
+                    queue_event(i == 0 ? EV_UP_HOLD : i == 1 ? EV_DOWN_HOLD : EV_OK_HOLD);
+                }
+            }
+        }
+
+        const bool downAndOkPressed = buttons[1].pressed && buttons[2].pressed;
+        if (!downAndOkPressed)
+        {
+            okDownComboReported = false;
+        }
+        else
+        {
+            const unsigned long downAt = buttons[1].pressedAt;
+            const unsigned long okAt = buttons[2].pressedAt;
+            const unsigned long pressGap = downAt > okAt ? downAt - okAt : okAt - downAt;
+            if (!okDownComboReported && pressGap <= CHORD_WINDOW_MS)
+            {
+                // The combo takes priority over queued individual button actions.
+                pendingHead = pendingTail = 0;
+                queue_event(EV_OK_DOWN_COMBO);
+                buttons[1].pressEventReported = true;
+                buttons[2].pressEventReported = true;
+                okDownComboReported = true;
             }
         }
     }

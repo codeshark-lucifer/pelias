@@ -8,4 +8,6 @@ void init_display()
         for (;;)
             ;
     };
+
+    // display.setRotation(2);
 }

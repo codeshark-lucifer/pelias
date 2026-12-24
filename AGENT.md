@@ -9,7 +9,10 @@ Pelias is an Arduino-framework PlatformIO firmware project for the Adafruit Feat
 - `platformio.ini`: board, framework, monitor speed, and library dependencies.
 - `include/config.h`: board pin assignments and display/button constants.
 - `include/`: shared types and public module interfaces.
-- `src/main.cpp`: startup and screen/menu state machine.
+- `src/main.cpp`: Arduino startup and loop entry points.
+- `src/ui/menu.cpp`: menu state, button actions, Wi-Fi scanning, and screen transitions.
+- `src/ui/screens.cpp`: OLED rendering for menu and feature screens.
+- `include/ui/`: UI interface and screen data declarations.
 - `src/attacks/deauth.cpp`: promiscuous packet callback and raw-frame experiment.
 - `src/utils/`: button input, display initialization, and related support.
 - `test/`: PlatformIO test area.

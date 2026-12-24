@@ -15,7 +15,8 @@ enum ButtonEvent
     EV_DOWN_HOLD,
     EV_OK_DOWN,
     EV_OK_UP,
-    EV_OK_HOLD
+    EV_OK_HOLD,
+    EV_OK_DOWN_COMBO
 };
 
 void init_buttons();

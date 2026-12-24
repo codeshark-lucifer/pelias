@@ -26,10 +26,12 @@ The serial monitor runs at 115200 baud. PlatformIO dependencies and board settin
 ## Controls
 
 - On the menu, Up and Down move the selection; OK opens the selected item.
-- **Scan WiFi** lists nearby networks. Up and Down move through results; OK selects a network.
+- **Scan WiFi** shows a small animated robot looking side to side for at least 3.5 seconds while it scans, with a buzzer cue at the start and when results are ready. Up and Down move through results; OK selects a network.
 - **Selected WiFi** shows the selected SSID, RSSI, and channel.
 - **Deauth** starts the experimental frame transmission for the selected network. Press OK or hold OK to return to the menu and stop it.
-- **Sleep** enters deep sleep. Press any button to wake.
+- At startup, the OLED eyes open and look around before the menu appears.
+- **Sleep** plays a short closing-eyes animation, then enters deep sleep. Press any button to wake.
+- Press **OK + Down together** to restart the ESP32.
 
 ## Raw frame compatibility setup
 
@@ -93,6 +95,7 @@ The project is licensed under the MIT License; see [`LICENSE`](LICENSE).
 include/       Shared configuration, types, and interfaces
 src/           Firmware entry point and implementation
   attacks/     Raw frame experiment
+  ui/          Menu control and OLED screen rendering
   utils/       Button and display support
 lib/           Project-local PlatformIO libraries
 test/          PlatformIO test directory
