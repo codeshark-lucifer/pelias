@@ -14,7 +14,12 @@ inline void init_radio()
     hspi->begin(RF02_SCK, RF02_MISO, RF02_MOSI, RF02_CSN);
 
     const bool radio1Ready = radio1.begin(&SPI);
+    if (radio1Ready)
+        radio1.powerDown();
+
     const bool radio2Ready = radio2.begin(hspi);
+    if (radio2Ready)
+        radio2.powerDown();
 
     if (!radio1Ready)
     {
@@ -49,5 +54,4 @@ inline void init_radio()
     display.print("RF02: ");
     display.println(radio2Ready ? "OK" : "FAILED");
     display.display();
-    delay(1500);
 }

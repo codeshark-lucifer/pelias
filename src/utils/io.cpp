@@ -5,7 +5,6 @@ void init_io()
     init_buttons();
     init_display();
     init_speaker();
-    init_radio();
 
     display.clearDisplay();
     display.setTextSize(1);
@@ -14,7 +13,4 @@ void init_io()
     display.println(F("Loading..."));
     display.println(F("OLED: OK!"));
     display.display();
-
-    play_startup_chime();
-    delay(1000);
 }

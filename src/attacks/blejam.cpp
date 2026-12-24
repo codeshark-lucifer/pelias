@@ -81,6 +81,7 @@ namespace
 void init_blejam()
 {
     selectedPower = 1;
+    init_radio();
     radio1Connected = radio1.isChipConnected();
     radio2Connected = radio2.isChipConnected();
 

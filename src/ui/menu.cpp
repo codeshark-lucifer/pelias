@@ -3,8 +3,11 @@
 #include <definitions.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
+
 #include <attacks/deauth.h>
 #include <attacks/blejam.h>
+#include <attacks/beacon.h>
+
 #include <utils/music.h>
 #include <ui/screens.h>
 #include <wifi/sniffer.h>
@@ -13,399 +16,412 @@
 
 namespace
 {
-enum Screen
-{
-    SCREEN_MENU,
-    SCREEN_ATTACK_MENU,
-    SCREEN_PENTEST_MENU,
-    SCREEN_SCANNING,
-    SCREEN_SCAN_RESULTS,
-    SCREEN_SELECTED_NETWORK,
-    SCREEN_BLEJAM,
-    SCREEN_MUSIC,
-    SCREEN_NETWORK_INFO,
-    SCREEN_SNIFFER
-};
-
-constexpr int MAX_SCAN_NETWORKS = 64;
-constexpr uint32_t MIN_SCAN_ANIMATION_MS = 3500;
-const char *const attackItems[] = {"Deauth", "BLEJAM", "Back"};
-const char *const pentestItems[] = {"Probe Request Sniff", "Beacon Sniff", "Deauth Sniff",
-    "Packet Count", "EAPOL/PMKID Scan", "Packet Monitor", "Channel Analyzer",
-    "Channel Summary", "Raw Capture", "Detect Pwnagotchi", "Detect Pineapple", "Back"};
-const char *const sniffTitles[] = {"PROBE REQ", "BEACON", "DEAUTH IDS", "PKT COUNT",
-    "EAPOL/PMKID", "PKT MONITOR", "CH ANALYZER", "CH SUMMARY", "RAW PCAP",
-    "PWNAGOTCHI", "PINEAPPLE"};
-
-Screen screen = SCREEN_MENU;
-uint8_t menuIndex = 0;
-uint8_t categoryIndex = 0;
-SniffMode activeSniffMode = SNIFF_PROBE_REQ;
-uint32_t lastSnifferUiMs = 0;
-int bootResetReason = 0;
-int scanCount = 0;
-int networkIndex = 0;
-ScannedNetwork scannedNetworks[MAX_SCAN_NETWORKS] = {};
-int selectedNetworkIndex = -1;
-String selectedSsid;
-int32_t selectedRssi = 0;
-int selectedChannel = 0;
-bool deauthInit = false;
-uint32_t lastStatsMs = 0;
-uint32_t lastSnifferHits = 0;
-uint32_t lastScanAnimationMs = 0;
-uint32_t scanStartedMs = 0;
-uint8_t scanAnimationFrame = 0;
-bool scanFinished = false;
-int pendingScanResult = 0;
-
-void draw_current_music()
-{
-    const uint8_t index = music_selected_track();
-    const BuzzerTrack &track = MUSIC_TRACKS[index];
-    draw_music_player(track.name, index, MUSIC_TRACK_COUNT, music_is_playing(),
-                      music_current_note(), track.noteCount);
-}
-
-void draw_category()
-{
-    if (screen == SCREEN_ATTACK_MENU)
-        draw_category_menu("ATTACKS", attackItems, sizeof(attackItems) / sizeof(attackItems[0]), categoryIndex);
-    else if (screen == SCREEN_PENTEST_MENU)
-        draw_category_menu("PENTEST", pentestItems, sizeof(pentestItems) / sizeof(pentestItems[0]), categoryIndex);
-}
-
-void start_pentest_mode(uint8_t index)
-{
-    if (index >= SNIFF_MODE_COUNT || !sniffer_start((SniffMode)index))
+    enum Screen
     {
-        Serial.println(F("[SNIFF] failed to start mode"));
-        return;
-    }
-    activeSniffMode = (SniffMode)index;
-    screen = SCREEN_SNIFFER;
-    lastSnifferUiMs = 0;
-}
+        SCREEN_MENU,
+        SCREEN_ATTACK_MENU,
+        SCREEN_PENTEST_MENU,
+        SCREEN_SCANNING,
+        SCREEN_SCAN_RESULTS,
+        SCREEN_SELECTED_NETWORK,
+        SCREEN_BLEJAM,
+        SCREEN_MUSIC,
+        SCREEN_NETWORK_INFO,
+        SCREEN_SNIFFER,
+        SCREEN_BEACON_SPAM
+    };
 
-void scan_wifi()
-{
-    Serial.println(F("Scanning for WiFi networks..."));
-    Serial.printf("[SCAN] heap before WiFi start: %lu bytes\n",
-                  (unsigned long)ESP.getFreeHeap());
+    constexpr int MAX_SCAN_NETWORKS = 64;
+    constexpr uint32_t MIN_SCAN_ANIMATION_MS = 3500;
+    const char *const attackItems[] = {"Deauth", "BLEJAM", "Beacon", "Back"};
+    const char *const pentestItems[] = {"Probe Request Sniff", "Beacon Sniff", "Deauth Sniff",
+                                        "Packet Count", "EAPOL/PMKID Scan", "Packet Monitor", "Channel Analyzer",
+                                        "Channel Summary", "Raw Capture", "Detect Pwnagotchi", "Detect Pineapple", "Back"};
+    const char *const sniffTitles[] = {"PROBE REQ", "BEACON", "DEAUTH IDS", "PKT COUNT",
+                                       "EAPOL/PMKID", "PKT MONITOR", "CH ANALYZER", "CH SUMMARY", "RAW PCAP",
+                                       "PWNAGOTCHI", "PINEAPPLE"};
 
-    WiFi.scanDelete();
-    WiFi.mode(WIFI_STA);
-    WiFi.disconnect();
-    delay(100);
-    beep(800, 45);
-    WiFi.scanNetworks(true, true, true, 150);
-    screen = SCREEN_SCANNING;
-    scanAnimationFrame = 0;
-    lastScanAnimationMs = millis();
-    scanStartedMs = lastScanAnimationMs;
-    scanFinished = false;
-    draw_scan_animation(scanAnimationFrame);
-}
+    Screen screen = SCREEN_MENU;
+    uint8_t menuIndex = 0;
+    uint8_t categoryIndex = 0;
+    SniffMode activeSniffMode = SNIFF_PROBE_REQ;
+    uint32_t lastSnifferUiMs = 0;
+    int bootResetReason = 0;
+    int scanCount = 0;
+    int networkIndex = 0;
+    ScannedNetwork scannedNetworks[MAX_SCAN_NETWORKS] = {};
+    int selectedNetworkIndex = -1;
+    String selectedSsid;
+    int32_t selectedRssi = 0;
+    int selectedChannel = 0;
+    bool deauthInit = false;
+    uint32_t lastStatsMs = 0;
+    uint32_t lastSnifferHits = 0;
+    uint32_t lastScanAnimationMs = 0;
+    uint32_t scanStartedMs = 0;
+    uint8_t scanAnimationFrame = 0;
+    bool scanFinished = false;
+    int pendingScanResult = 0;
 
-void finish_scan(int foundNetworks)
-{
-    scanCount = foundNetworks > MAX_SCAN_NETWORKS ? MAX_SCAN_NETWORKS : foundNetworks;
-    if (scanCount < 0)
-        scanCount = 0;
-
-    for (int i = 0; i < scanCount; ++i)
+    void draw_current_music()
     {
-        String ssid = WiFi.SSID(i);
-        ssid.toCharArray(scannedNetworks[i].ssid, sizeof(scannedNetworks[i].ssid));
-        scannedNetworks[i].rssi = WiFi.RSSI(i);
-        scannedNetworks[i].channel = WiFi.channel(i);
+        const uint8_t index = music_selected_track();
+        const BuzzerTrack &track = MUSIC_TRACKS[index];
+        draw_music_player(track.name, index, MUSIC_TRACK_COUNT, music_is_playing(),
+                          music_current_note(), track.noteCount);
     }
 
-    networkIndex = 0;
-    screen = SCREEN_SCAN_RESULTS;
-    Serial.printf("[SCAN] finished: %d networks (stored %d), heap %lu bytes\n",
-                  foundNetworks, scanCount, (unsigned long)ESP.getFreeHeap());
-    draw_scan_results(scannedNetworks, scanCount, networkIndex);
-}
-
-void update_scan()
-{
-    if (millis() - lastScanAnimationMs >= 140)
+    void draw_category()
     {
+        if (screen == SCREEN_ATTACK_MENU)
+            draw_category_menu("ATTACKS", attackItems, sizeof(attackItems) / sizeof(attackItems[0]), categoryIndex);
+        else if (screen == SCREEN_PENTEST_MENU)
+            draw_category_menu("PENTEST", pentestItems, sizeof(pentestItems) / sizeof(pentestItems[0]), categoryIndex);
+    }
+
+    void start_pentest_mode(uint8_t index)
+    {
+        if (index >= SNIFF_MODE_COUNT || !sniffer_start((SniffMode)index))
+        {
+            Serial.println(F("[SNIFF] failed to start mode"));
+            return;
+        }
+        activeSniffMode = (SniffMode)index;
+        screen = SCREEN_SNIFFER;
+        lastSnifferUiMs = 0;
+    }
+
+    void scan_wifi()
+    {
+        Serial.println(F("Scanning for WiFi networks..."));
+        Serial.printf("[SCAN] heap before WiFi start: %lu bytes\n",
+                      (unsigned long)ESP.getFreeHeap());
+
+        WiFi.scanDelete();
+        WiFi.mode(WIFI_STA);
+        WiFi.disconnect();
+        delay(100);
+        beep(800, 45);
+        WiFi.scanNetworks(true, true, true, 150);
+        screen = SCREEN_SCANNING;
+        scanAnimationFrame = 0;
         lastScanAnimationMs = millis();
-        ++scanAnimationFrame;
+        scanStartedMs = lastScanAnimationMs;
+        scanFinished = false;
         draw_scan_animation(scanAnimationFrame);
     }
 
-    if (!scanFinished)
+    void finish_scan(int foundNetworks)
     {
-        const int result = WiFi.scanComplete();
-        if (result != WIFI_SCAN_RUNNING)
+        scanCount = foundNetworks > MAX_SCAN_NETWORKS ? MAX_SCAN_NETWORKS : foundNetworks;
+        if (scanCount < 0)
+            scanCount = 0;
+
+        for (int i = 0; i < scanCount; ++i)
         {
-            if (result == WIFI_SCAN_FAILED)
-                Serial.println(F("[SCAN] scan failed"));
-            pendingScanResult = result < 0 ? 0 : result;
-            scanFinished = true;
+            String ssid = WiFi.SSID(i);
+            ssid.toCharArray(scannedNetworks[i].ssid, sizeof(scannedNetworks[i].ssid));
+            scannedNetworks[i].rssi = WiFi.RSSI(i);
+            scannedNetworks[i].channel = WiFi.channel(i);
         }
-    }
 
-    if (scanFinished && millis() - scanStartedMs >= MIN_SCAN_ANIMATION_MS)
-    {
-        beep(1400, 60);
-        finish_scan(pendingScanResult);
-    }
-}
-
-void move_network(int direction)
-{
-    if (scanCount <= 0)
-        return;
-
-    networkIndex += direction;
-    if (networkIndex < 0)
-        networkIndex = scanCount - 1;
-    else if (networkIndex >= scanCount)
         networkIndex = 0;
-    draw_scan_results(scannedNetworks, scanCount, networkIndex);
-}
-
-void select_network()
-{
-    if (scanCount <= 0)
-        return;
-
-    selectedSsid = scannedNetworks[networkIndex].ssid;
-    selectedRssi = scannedNetworks[networkIndex].rssi;
-    selectedChannel = scannedNetworks[networkIndex].channel;
-    selectedNetworkIndex = networkIndex;
-    Serial.printf("Selected WiFi: %s (RSSI %ld dBm, channel %d)\n",
-                  selectedSsid.c_str(), (long)selectedRssi, selectedChannel);
-    screen = SCREEN_SELECTED_NETWORK;
-    draw_selected_network(selectedSsid, selectedRssi, selectedChannel);
-}
-
-void stop_deauth_if_running()
-{
-    if (screen == SCREEN_NETWORK_INFO && deauthInit)
-    {
-        stop_deauth();
-        deauthInit = false;
-    }
-}
-
-void return_to_menu()
-{
-    if (screen == SCREEN_MENU)
-        return;
-
-    if (screen == SCREEN_SCANNING)
-    {
-        if (WiFi.scanComplete() == WIFI_SCAN_RUNNING)
-            esp_wifi_scan_stop();
-        WiFi.scanDelete();
-        scanFinished = false;
+        screen = SCREEN_SCAN_RESULTS;
+        Serial.printf("[SCAN] finished: %d networks (stored %d), heap %lu bytes\n",
+                      foundNetworks, scanCount, (unsigned long)ESP.getFreeHeap());
+        draw_scan_results(scannedNetworks, scanCount, networkIndex);
     }
 
-    if (screen == SCREEN_BLEJAM)
-        stop_blejam();
-    if (screen == SCREEN_MUSIC)
-        music_stop();
-    if (screen == SCREEN_SNIFFER)
-        sniffer_stop();
-    stop_deauth_if_running();
-
-    screen = SCREEN_MENU;
-    draw_menu(menuIndex, bootResetReason);
-}
-
-void start_selected_deauth()
-{
-    if (selectedNetworkIndex < 0)
+    void update_scan()
     {
-        Serial.println(F("No AP selected; run Scan WiFi first"));
-        return;
-    }
-
-    // Keep the scan cache valid for WiFi.BSSID() in init_deauth().
-    WiFi.mode(WIFI_STA);
-    if (!init_deauth(selectedNetworkIndex, DEAUTH_TYPE_ALL, 7, selectedChannel))
-    {
-        Serial.println(F("[DEAUTH] could not initialize selected network"));
-        return;
-    }
-
-    if (!start_deauth())
-    {
-        Serial.println(F("[DEAUTH] failed to start; check serial errors"));
-        return;
-    }
-
-    deauthInit = true;
-    perform_deauth();
-    lastStatsMs = millis();
-    lastSnifferHits = 0;
-    screen = SCREEN_NETWORK_INFO;
-    draw_network_info(selectedSsid, sent_frames);
-}
-
-void handle_button_event(ButtonEvent event)
-{
-    if (event == EV_OK_DOWN_COMBO)
-    {
-        return_to_menu();
-        return;
-    }
-
-    if (screen == SCREEN_SCANNING)
-        return;
-
-    switch (event)
-    {
-    case EV_UP_DOWN:
-        if (screen == SCREEN_MENU)
+        if (millis() - lastScanAnimationMs >= 140)
         {
-            menuIndex = (menuIndex + MENU_ITEM_COUNT - 1) % MENU_ITEM_COUNT;
-            beep(1200, 25);
-            draw_menu(menuIndex, bootResetReason);
+            lastScanAnimationMs = millis();
+            ++scanAnimationFrame;
+            draw_scan_animation(scanAnimationFrame);
         }
-        else if (screen == SCREEN_SCAN_RESULTS)
-            move_network(-1);
-        else if (screen == SCREEN_ATTACK_MENU || screen == SCREEN_PENTEST_MENU)
-        {
-            const uint8_t count = screen == SCREEN_ATTACK_MENU
-                ? sizeof(attackItems) / sizeof(attackItems[0])
-                : sizeof(pentestItems) / sizeof(pentestItems[0]);
-            categoryIndex = (categoryIndex + count - 1) % count;
-            draw_category();
-        }
-        else if (screen == SCREEN_SNIFFER)
-            sniffer_step_channel(-1);
-        else if (screen == SCREEN_BLEJAM)
-            change_blejam_power(-1);
-        else if (screen == SCREEN_MUSIC)
-        {
-            music_select(-1);
-            draw_current_music();
-        }
-        break;
 
-    case EV_DOWN_DOWN:
-        if (screen == SCREEN_MENU)
+        if (!scanFinished)
         {
-            menuIndex = (menuIndex + 1) % MENU_ITEM_COUNT;
-            beep(1200, 25);
-            draw_menu(menuIndex, bootResetReason);
-        }
-        else if (screen == SCREEN_SCAN_RESULTS)
-            move_network(1);
-        else if (screen == SCREEN_ATTACK_MENU || screen == SCREEN_PENTEST_MENU)
-        {
-            const uint8_t count = screen == SCREEN_ATTACK_MENU
-                ? sizeof(attackItems) / sizeof(attackItems[0])
-                : sizeof(pentestItems) / sizeof(pentestItems[0]);
-            categoryIndex = (categoryIndex + 1) % count;
-            draw_category();
-        }
-        else if (screen == SCREEN_SNIFFER)
-            sniffer_step_channel(1);
-        else if (screen == SCREEN_BLEJAM)
-            change_blejam_power(1);
-        else if (screen == SCREEN_MUSIC)
-        {
-            music_select(1);
-            draw_current_music();
-        }
-        break;
-
-    case EV_OK_DOWN:
-        if (screen == SCREEN_MENU)
-        {
-            switch (menuIndex)
+            const int result = WiFi.scanComplete();
+            if (result != WIFI_SCAN_RUNNING)
             {
-            case MENU_ATTACKS:
-                screen = SCREEN_ATTACK_MENU;
-                categoryIndex = 0;
+                if (result == WIFI_SCAN_FAILED)
+                    Serial.println(F("[SCAN] scan failed"));
+                pendingScanResult = result < 0 ? 0 : result;
+                scanFinished = true;
+            }
+        }
+
+        if (scanFinished && millis() - scanStartedMs >= MIN_SCAN_ANIMATION_MS)
+        {
+            beep(1400, 60);
+            finish_scan(pendingScanResult);
+        }
+    }
+
+    void move_network(int direction)
+    {
+        if (scanCount <= 0)
+            return;
+
+        networkIndex += direction;
+        if (networkIndex < 0)
+            networkIndex = scanCount - 1;
+        else if (networkIndex >= scanCount)
+            networkIndex = 0;
+        draw_scan_results(scannedNetworks, scanCount, networkIndex);
+    }
+
+    void select_network()
+    {
+        if (scanCount <= 0)
+            return;
+
+        selectedSsid = scannedNetworks[networkIndex].ssid;
+        selectedRssi = scannedNetworks[networkIndex].rssi;
+        selectedChannel = scannedNetworks[networkIndex].channel;
+        selectedNetworkIndex = networkIndex;
+        Serial.printf("Selected WiFi: %s (RSSI %ld dBm, channel %d)\n",
+                      selectedSsid.c_str(), (long)selectedRssi, selectedChannel);
+        screen = SCREEN_SELECTED_NETWORK;
+        draw_selected_network(selectedSsid, selectedRssi, selectedChannel);
+    }
+
+    void stop_deauth_if_running()
+    {
+        if (screen == SCREEN_NETWORK_INFO && deauthInit)
+        {
+            stop_deauth();
+            deauthInit = false;
+        }
+    }
+
+    void return_to_menu()
+    {
+        if (screen == SCREEN_MENU)
+            return;
+
+        if (screen == SCREEN_SCANNING)
+        {
+            if (WiFi.scanComplete() == WIFI_SCAN_RUNNING)
+                esp_wifi_scan_stop();
+            WiFi.scanDelete();
+            scanFinished = false;
+        }
+
+        if (screen == SCREEN_BLEJAM)
+            stop_blejam();
+        if (screen == SCREEN_MUSIC)
+            music_stop();
+        if (screen == SCREEN_SNIFFER)
+            sniffer_stop();
+        if (screen == SCREEN_BEACON_SPAM)
+            stop_beacon();
+        stop_deauth_if_running();
+
+        screen = SCREEN_MENU;
+        draw_menu(menuIndex, bootResetReason);
+    }
+
+    void start_selected_deauth()
+    {
+        if (selectedNetworkIndex < 0)
+        {
+            Serial.println(F("No AP selected; run Scan WiFi first"));
+            return;
+        }
+
+        // Keep the scan cache valid for WiFi.BSSID() in init_deauth().
+        WiFi.mode(WIFI_STA);
+        if (!init_deauth(selectedNetworkIndex, DEAUTH_TYPE_ALL, 7, selectedChannel))
+        {
+            Serial.println(F("[DEAUTH] could not initialize selected network"));
+            return;
+        }
+
+        if (!start_deauth())
+        {
+            Serial.println(F("[DEAUTH] failed to start; check serial errors"));
+            return;
+        }
+
+        deauthInit = true;
+        perform_deauth();
+        lastStatsMs = millis();
+        lastSnifferHits = 0;
+        screen = SCREEN_NETWORK_INFO;
+        draw_network_info(selectedSsid, sent_frames);
+    }
+
+    void handle_button_event(ButtonEvent event)
+    {
+        if (event == EV_OK_DOWN_COMBO)
+        {
+            return_to_menu();
+            return;
+        }
+
+        if (screen == SCREEN_SCANNING)
+            return;
+
+        switch (event)
+        {
+        case EV_UP_DOWN:
+            if (screen == SCREEN_MENU)
+            {
+                menuIndex = (menuIndex + MENU_ITEM_COUNT - 1) % MENU_ITEM_COUNT;
+                beep(1200, 25);
+                draw_menu(menuIndex, bootResetReason);
+            }
+            else if (screen == SCREEN_SCAN_RESULTS)
+                move_network(-1);
+            else if (screen == SCREEN_ATTACK_MENU || screen == SCREEN_PENTEST_MENU)
+            {
+                const uint8_t count = screen == SCREEN_ATTACK_MENU
+                                          ? sizeof(attackItems) / sizeof(attackItems[0])
+                                          : sizeof(pentestItems) / sizeof(pentestItems[0]);
+                categoryIndex = (categoryIndex + count - 1) % count;
                 draw_category();
-                break;
-            case MENU_PENTEST:
-                screen = SCREEN_PENTEST_MENU;
-                categoryIndex = 0;
-                draw_category();
-                break;
-            case MENU_SCAN_WIFI:
-                scan_wifi();
-                break;
-            case MENU_SELECTED_WIFI:
-                screen = SCREEN_SELECTED_NETWORK;
-                draw_selected_network(selectedSsid, selectedRssi, selectedChannel);
-                break;
-            case MENU_MUSIC:
-                screen = SCREEN_MUSIC;
-                music_stop();
+            }
+            else if (screen == SCREEN_SNIFFER)
+                sniffer_step_channel(-1);
+            else if (screen == SCREEN_BLEJAM)
+                change_blejam_power(-1);
+            else if (screen == SCREEN_BEACON_SPAM)
+                change_beacon_power(-1);
+            else if (screen == SCREEN_MUSIC)
+            {
+                music_select(-1);
                 draw_current_music();
-                break;
-            case MENU_SLEEP:
-                play_sleep_animation();
-                sleep_now();
-                break;
             }
-        }
-        else if (screen == SCREEN_SCAN_RESULTS)
-        {
-            if (scanCount <= 0)
-            {
-                screen = SCREEN_MENU;
-                draw_menu(menuIndex, bootResetReason);
-            }
-            else
-                select_network();
-        }
-        else if (screen == SCREEN_ATTACK_MENU)
-        {
-            if (categoryIndex == 0)
-                start_selected_deauth();
-            else if (categoryIndex == 1)
-            {
-                screen = SCREEN_BLEJAM;
-                init_blejam();
-                start_blejam();
-            }
-            else
-            {
-                screen = SCREEN_MENU;
-                draw_menu(menuIndex, bootResetReason);
-            }
-        }
-        else if (screen == SCREEN_PENTEST_MENU)
-        {
-            if (categoryIndex < SNIFF_MODE_COUNT)
-                start_pentest_mode(categoryIndex);
-            else
-            {
-                screen = SCREEN_MENU;
-                draw_menu(menuIndex, bootResetReason);
-            }
-        }
-        else if (screen == SCREEN_SNIFFER)
-            return_to_menu();
-        else if (screen == SCREEN_MUSIC)
-        {
-            music_toggle_playback();
-            draw_current_music();
-        }
-        else
-            return_to_menu();
-        break;
+            break;
 
-    case EV_OK_HOLD:
-        if (screen != SCREEN_MENU)
-            return_to_menu();
-        break;
+        case EV_DOWN_DOWN:
+            if (screen == SCREEN_MENU)
+            {
+                menuIndex = (menuIndex + 1) % MENU_ITEM_COUNT;
+                beep(1200, 25);
+                draw_menu(menuIndex, bootResetReason);
+            }
+            else if (screen == SCREEN_SCAN_RESULTS)
+                move_network(1);
+            else if (screen == SCREEN_ATTACK_MENU || screen == SCREEN_PENTEST_MENU)
+            {
+                const uint8_t count = screen == SCREEN_ATTACK_MENU
+                                          ? sizeof(attackItems) / sizeof(attackItems[0])
+                                          : sizeof(pentestItems) / sizeof(pentestItems[0]);
+                categoryIndex = (categoryIndex + 1) % count;
+                draw_category();
+            }
+            else if (screen == SCREEN_SNIFFER)
+                sniffer_step_channel(1);
+            else if (screen == SCREEN_BLEJAM)
+                change_blejam_power(1);
+            else if (screen == SCREEN_BEACON_SPAM)
+                change_beacon_power(1);
+            else if (screen == SCREEN_MUSIC)
+            {
+                music_select(1);
+                draw_current_music();
+            }
+            break;
 
-    default:
-        break;
+        case EV_OK_DOWN:
+            if (screen == SCREEN_MENU)
+            {
+                switch (menuIndex)
+                {
+                case MENU_ATTACKS:
+                    screen = SCREEN_ATTACK_MENU;
+                    categoryIndex = 0;
+                    draw_category();
+                    break;
+                case MENU_PENTEST:
+                    screen = SCREEN_PENTEST_MENU;
+                    categoryIndex = 0;
+                    draw_category();
+                    break;
+                case MENU_SCAN_WIFI:
+                    scan_wifi();
+                    break;
+                case MENU_SELECTED_WIFI:
+                    screen = SCREEN_SELECTED_NETWORK;
+                    draw_selected_network(selectedSsid, selectedRssi, selectedChannel);
+                    break;
+                case MENU_MUSIC:
+                    screen = SCREEN_MUSIC;
+                    music_stop();
+                    draw_current_music();
+                    break;
+                case MENU_SLEEP:
+                    play_sleep_animation();
+                    sleep_now();
+                    break;
+                }
+            }
+            else if (screen == SCREEN_SCAN_RESULTS)
+            {
+                if (scanCount <= 0)
+                {
+                    screen = SCREEN_MENU;
+                    draw_menu(menuIndex, bootResetReason);
+                }
+                else
+                    select_network();
+            }
+            else if (screen == SCREEN_ATTACK_MENU)
+            {
+                if (categoryIndex == 0)
+                    start_selected_deauth();
+                else if (categoryIndex == 1)
+                {
+                    screen = SCREEN_BLEJAM;
+                    init_blejam();
+                    start_blejam();
+                }
+                else if (categoryIndex == 2)
+                {
+                    screen = SCREEN_BEACON_SPAM;
+                    init_beacon();
+                    start_beacon();
+                }
+                else
+                {
+                    screen = SCREEN_MENU;
+                    draw_menu(menuIndex, bootResetReason);
+                }
+            }
+            else if (screen == SCREEN_PENTEST_MENU)
+            {
+                if (categoryIndex < SNIFF_MODE_COUNT)
+                    start_pentest_mode(categoryIndex);
+                else
+                {
+                    screen = SCREEN_MENU;
+                    draw_menu(menuIndex, bootResetReason);
+                }
+            }
+            else if (screen == SCREEN_SNIFFER)
+                return_to_menu();
+            else if (screen == SCREEN_MUSIC)
+            {
+                music_toggle_playback();
+                draw_current_music();
+            }
+            else
+                return_to_menu();
+            break;
+
+        case EV_OK_HOLD:
+            if (screen != SCREEN_MENU)
+                return_to_menu();
+            break;
+
+        default:
+            break;
+        }
     }
-}
 }
 
 void ui_init(int resetReason)
@@ -438,6 +454,9 @@ void ui_update()
 
     if (screen == SCREEN_BLEJAM)
         perform_blejam();
+
+    if (screen == SCREEN_BEACON_SPAM)
+        perform_beacon();
 
     if (screen == SCREEN_SNIFFER && sniffer_update() && millis() - lastSnifferUiMs >= 200)
     {
