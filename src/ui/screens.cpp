@@ -6,12 +6,16 @@
 #include <stdio.h>
 #include <string.h>
 #include "utils/emoji.h"
+#include <wifi/sniffer.h>
 
 namespace
 {
-const char *menuItems[] = {"Scan WiFi", "Selected WiFi", "Deauth", "BLEJAM", "Music", "Sleep"};
+const char *menuItems[] = {"Attacks", "Pentest", "Scan WiFi", "Selected WiFi", "Music", "Sleep"};
 constexpr uint8_t NETWORKS_PER_PAGE = 4;
 constexpr uint8_t MENU_VISIBLE_ITEMS = 4;
+void draw_footer(const __FlashStringHelper *hint);
+void draw_list(const char *title, const char *tag, const char *const *items,
+               uint8_t count, uint8_t selectedItem);
 
 void draw_header(const __FlashStringHelper *title, const char *tag)
 {
@@ -22,6 +26,95 @@ void draw_header(const __FlashStringHelper *title, const char *tag)
     display.setCursor(96, 3);
     display.print(tag);
     display.drawFastHLine(0, 13, SCREEN_WIDTH, SH110X_WHITE);
+}
+
+void draw_category_menu_impl(const char *title, const char *const *items,
+                             uint8_t count, uint8_t selectedItem)
+{
+    char tag[8];
+    snprintf(tag, sizeof(tag), "%u/%u", selectedItem + 1, count);
+    draw_list(title, tag, items, count, selectedItem);
+}
+
+void draw_list(const char *title, const char *tag, const char *const *items,
+               uint8_t count, uint8_t selectedItem)
+{
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SH110X_WHITE);
+    display.setCursor(3, 3);
+    display.print(title);
+    display.setCursor(128 - (int)strlen(tag) * 6 - 3, 3);
+    display.print(tag);
+    display.drawFastHLine(0, 13, SCREEN_WIDTH, SH110X_WHITE);
+
+    const uint8_t first = selectedItem >= MENU_VISIBLE_ITEMS
+                              ? selectedItem - MENU_VISIBLE_ITEMS + 1 : 0;
+    for (uint8_t row = 0; row < MENU_VISIBLE_ITEMS && first + row < count; ++row)
+    {
+        const uint8_t item = first + row;
+        const int y = 16 + row * 9;
+        const bool selected = item == selectedItem;
+        if (selected)
+        {
+            display.fillRoundRect(3, y, 118, 9, 3, SH110X_WHITE);
+            display.setTextColor(SH110X_BLACK);
+        }
+        else display.setTextColor(SH110X_WHITE);
+
+        char label[20];
+        const char *name = items[item];
+        const size_t len = strlen(name);
+        if (len > 19)
+        {
+            memcpy(label, name, 18);
+            label[18] = '~';
+            label[19] = '\0';
+        }
+        else
+            snprintf(label, sizeof(label), "%s", name);
+        display.setCursor(6, y + 1);
+        display.print(label);
+    }
+
+    if (count > MENU_VISIBLE_ITEMS)
+    {
+        constexpr int trackY = 16;
+        constexpr int trackHeight = MENU_VISIBLE_ITEMS * 9;
+        const int thumbHeight = trackHeight * MENU_VISIBLE_ITEMS / count;
+        const int thumbY = trackY + (trackHeight - thumbHeight) * selectedItem / (count - 1);
+        display.drawRoundRect(124, trackY, 3, trackHeight, 1, SH110X_WHITE);
+        display.fillRoundRect(124, thumbY, 3, thumbHeight, 1, SH110X_WHITE);
+    }
+
+    draw_footer(F("UP/DN move   OK"));
+    display.display();
+}
+
+void draw_sniffer_screen_impl(const char *title, const SnifferSnapshot &stats)
+{
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SH110X_WHITE);
+    display.setCursor(2, 3);
+    display.print(title);
+    display.setCursor(96, 3);
+    display.printf("CH%u", stats.channel);
+    display.drawFastHLine(0, 13, SCREEN_WIDTH, SH110X_WHITE);
+
+    display.setCursor(4, 18);
+    display.printf("Packets: %lu", (unsigned long)stats.totalPackets);
+    display.setCursor(4, 29);
+    display.printf("Beacons:%lu Deauth:%lu", (unsigned long)stats.beaconPackets,
+                   (unsigned long)stats.deauthPackets);
+    display.setCursor(4, 40);
+    display.printf("EAPOL:%lu  PPS:%lu", (unsigned long)stats.eapolPackets,
+                   (unsigned long)stats.pps);
+    display.setCursor(4, 49);
+    display.printf("APs:%u  Raw drop:%lu", (unsigned)stats.uniqueCount,
+                   (unsigned long)stats.rawDropped);
+    draw_footer(F("UP/DN channel  OK stop"));
+    display.display();
 }
 
 void draw_footer(const __FlashStringHelper *hint)
@@ -61,53 +154,55 @@ void draw_face_mouth(bool sleepy)
 }
 }
 
-void draw_menu(uint8_t selectedItem, int bootResetReason)
+void draw_category_menu(const char *title, const char *const *items,
+                        uint8_t count, uint8_t selectedItem)
+{
+    draw_category_menu_impl(title, items, count, selectedItem);
+}
+
+void draw_sniffer_screen(const char *title, const SnifferSnapshot &stats)
+{
+    draw_sniffer_screen_impl(title, stats);
+}
+
+void draw_beacon_list(const SnifferSnapshot &stats)
 {
     display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SH110X_WHITE);
+    display.setCursor(3, 3);
+    display.print(F("BEACON LIST"));
+    display.setCursor(93, 3);
+    display.printf("%lu", (unsigned long)stats.beaconPackets);
+    display.drawFastHLine(0, 13, SCREEN_WIDTH, SH110X_WHITE);
+
+    bool any = false;
+    for (uint8_t i = 0; i < SNIFF_RECENT_LEN; ++i)
+    {
+        const SniffLogEntry &entry = stats.recent[i];
+        if (!entry.valid)
+            continue;
+        any = true;
+        char row[22];
+        snprintf(row, sizeof(row), "%-12.12s %ddB C%u", entry.label,
+                 (int)entry.rssi, entry.channel);
+        display.setCursor(2, 16 + i * 9);
+        display.print(row);
+    }
+    if (!any)
+    {
+        display.setCursor(8, 28);
+        display.print(F("Waiting for beacons..."));
+    }
+    draw_footer(F("UP/DN channel  OK stop"));
+    display.display();
+}
+
+void draw_menu(uint8_t selectedItem, int bootResetReason)
+{
     char resetTag[8];
     snprintf(resetTag, sizeof(resetTag), "R%d", bootResetReason);
-    draw_header(F("PELIAS"), resetTag);
-
-    // Keep the selected item inside a four-row viewport as the menu grows.
-    uint8_t firstItem = 0;
-    if (selectedItem >= MENU_VISIBLE_ITEMS)
-        firstItem = selectedItem - MENU_VISIBLE_ITEMS + 1;
-
-    for (uint8_t row = 0; row < MENU_VISIBLE_ITEMS; ++row)
-    {
-        const uint8_t item = firstItem + row;
-        if (item >= MENU_ITEM_COUNT)
-            break;
-
-        const int y = 16 + row * 9;
-        if (item == selectedItem)
-        {
-            display.fillRoundRect(3, y, 118, 9, 3, SH110X_WHITE);
-            display.setTextColor(SH110X_BLACK);
-        }
-        else
-            display.setTextColor(SH110X_WHITE);
-        display.setCursor(8, y + 1);
-        display.print(item == selectedItem ? F("> ") : F("  "));
-        display.println(menuItems[item]);
-    }
-
-    if (MENU_ITEM_COUNT > MENU_VISIBLE_ITEMS)
-    {
-        const int trackY = 16;
-        const int trackHeight = MENU_VISIBLE_ITEMS * 9;
-        int thumbHeight = trackHeight * MENU_VISIBLE_ITEMS / MENU_ITEM_COUNT;
-        if (thumbHeight < 3)
-            thumbHeight = 3;
-        const int maxThumbOffset = trackHeight - thumbHeight;
-        const int maxSelection = MENU_ITEM_COUNT - 1;
-        const int thumbY = trackY + (maxSelection ? (maxThumbOffset * selectedItem) / maxSelection : 0);
-        display.drawRoundRect(123, trackY, 4, trackHeight, 2, SH110X_WHITE);
-        display.fillRoundRect(123, thumbY, 4, thumbHeight, 2, SH110X_WHITE);
-    }
-
-    draw_footer(F("UP/DN scroll   OK open"));
-    display.display();
+    draw_list("PELIAS", resetTag, menuItems, MENU_ITEM_COUNT, selectedItem);
 }
 
 void play_startup_animation()

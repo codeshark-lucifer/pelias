@@ -25,7 +25,10 @@ The serial monitor runs at 115200 baud. PlatformIO dependencies and board settin
 
 ## Controls
 
-- On the menu, Up and Down move the selection; OK opens the selected item.
+- On the main menu, **Attacks** contains Deauth and BLEJAM. **Pentest** contains Probe Request Sniff, Beacon Sniff, Deauth Sniff, Packet Count, EAPOL/PMKID Scan, Packet Monitor, Channel Analyzer, Channel Summary, Raw Capture, Detect Pwnagotchi, and Detect Pineapple.
+- In a category, Up and Down move through its entries; OK opens the selection. Hold OK or press OK + Down to return to the main menu.
+- While a pentest sniffer is running, Up and Down select a channel where the mode supports channel selection; OK stops it. Raw Capture streams PCAP data over the serial port.
+- **Beacon Sniff** passively lists recently observed SSIDs with RSSI and channel on the OLED.
 - **Scan WiFi** shows a small animated robot looking side to side for at least 3.5 seconds while it scans, with a buzzer cue at the start and when results are ready. Up and Down move through results; OK selects a network.
 - **Selected WiFi** shows the selected SSID, RSSI, and channel.
 - **Deauth** starts the experimental frame transmission for the selected network. Press OK or hold OK to return to the menu and stop it.

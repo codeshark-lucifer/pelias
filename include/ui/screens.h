@@ -5,10 +5,10 @@
 
 enum MenuItem : uint8_t
 {
+    MENU_ATTACKS,
+    MENU_PENTEST,
     MENU_SCAN_WIFI,
     MENU_SELECTED_WIFI,
-    MENU_DEAUTH,
-    MENU_BLEJAM,
     MENU_MUSIC,
     MENU_SLEEP,
     MENU_ITEM_COUNT
@@ -22,6 +22,10 @@ struct ScannedNetwork
 };
 
 void draw_menu(uint8_t selectedItem, int bootResetReason);
+void draw_category_menu(const char *title, const char *const *items,
+                        uint8_t count, uint8_t selectedItem);
+void draw_sniffer_screen(const char *title, const struct SnifferSnapshot &stats);
+void draw_beacon_list(const struct SnifferSnapshot &stats);
 void play_startup_animation();
 void draw_scan_animation(uint8_t frame);
 void play_sleep_animation();

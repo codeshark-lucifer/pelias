@@ -7,6 +7,7 @@
 #include <attacks/blejam.h>
 #include <utils/music.h>
 #include <ui/screens.h>
+#include <wifi/sniffer.h>
 
 #include <string.h>
 
@@ -15,19 +16,32 @@ namespace
 enum Screen
 {
     SCREEN_MENU,
+    SCREEN_ATTACK_MENU,
+    SCREEN_PENTEST_MENU,
     SCREEN_SCANNING,
     SCREEN_SCAN_RESULTS,
     SCREEN_SELECTED_NETWORK,
     SCREEN_BLEJAM,
     SCREEN_MUSIC,
-    SCREEN_NETWORK_INFO
+    SCREEN_NETWORK_INFO,
+    SCREEN_SNIFFER
 };
 
 constexpr int MAX_SCAN_NETWORKS = 64;
 constexpr uint32_t MIN_SCAN_ANIMATION_MS = 3500;
+const char *const attackItems[] = {"Deauth", "BLEJAM", "Back"};
+const char *const pentestItems[] = {"Probe Request Sniff", "Beacon Sniff", "Deauth Sniff",
+    "Packet Count", "EAPOL/PMKID Scan", "Packet Monitor", "Channel Analyzer",
+    "Channel Summary", "Raw Capture", "Detect Pwnagotchi", "Detect Pineapple", "Back"};
+const char *const sniffTitles[] = {"PROBE REQ", "BEACON", "DEAUTH IDS", "PKT COUNT",
+    "EAPOL/PMKID", "PKT MONITOR", "CH ANALYZER", "CH SUMMARY", "RAW PCAP",
+    "PWNAGOTCHI", "PINEAPPLE"};
 
 Screen screen = SCREEN_MENU;
 uint8_t menuIndex = 0;
+uint8_t categoryIndex = 0;
+SniffMode activeSniffMode = SNIFF_PROBE_REQ;
+uint32_t lastSnifferUiMs = 0;
 int bootResetReason = 0;
 int scanCount = 0;
 int networkIndex = 0;
@@ -51,6 +65,26 @@ void draw_current_music()
     const BuzzerTrack &track = MUSIC_TRACKS[index];
     draw_music_player(track.name, index, MUSIC_TRACK_COUNT, music_is_playing(),
                       music_current_note(), track.noteCount);
+}
+
+void draw_category()
+{
+    if (screen == SCREEN_ATTACK_MENU)
+        draw_category_menu("ATTACKS", attackItems, sizeof(attackItems) / sizeof(attackItems[0]), categoryIndex);
+    else if (screen == SCREEN_PENTEST_MENU)
+        draw_category_menu("PENTEST", pentestItems, sizeof(pentestItems) / sizeof(pentestItems[0]), categoryIndex);
+}
+
+void start_pentest_mode(uint8_t index)
+{
+    if (index >= SNIFF_MODE_COUNT || !sniffer_start((SniffMode)index))
+    {
+        Serial.println(F("[SNIFF] failed to start mode"));
+        return;
+    }
+    activeSniffMode = (SniffMode)index;
+    screen = SCREEN_SNIFFER;
+    lastSnifferUiMs = 0;
 }
 
 void scan_wifi()
@@ -176,6 +210,8 @@ void return_to_menu()
         stop_blejam();
     if (screen == SCREEN_MUSIC)
         music_stop();
+    if (screen == SCREEN_SNIFFER)
+        sniffer_stop();
     stop_deauth_if_running();
 
     screen = SCREEN_MENU;
@@ -234,6 +270,16 @@ void handle_button_event(ButtonEvent event)
         }
         else if (screen == SCREEN_SCAN_RESULTS)
             move_network(-1);
+        else if (screen == SCREEN_ATTACK_MENU || screen == SCREEN_PENTEST_MENU)
+        {
+            const uint8_t count = screen == SCREEN_ATTACK_MENU
+                ? sizeof(attackItems) / sizeof(attackItems[0])
+                : sizeof(pentestItems) / sizeof(pentestItems[0]);
+            categoryIndex = (categoryIndex + count - 1) % count;
+            draw_category();
+        }
+        else if (screen == SCREEN_SNIFFER)
+            sniffer_step_channel(-1);
         else if (screen == SCREEN_BLEJAM)
             change_blejam_power(-1);
         else if (screen == SCREEN_MUSIC)
@@ -252,6 +298,16 @@ void handle_button_event(ButtonEvent event)
         }
         else if (screen == SCREEN_SCAN_RESULTS)
             move_network(1);
+        else if (screen == SCREEN_ATTACK_MENU || screen == SCREEN_PENTEST_MENU)
+        {
+            const uint8_t count = screen == SCREEN_ATTACK_MENU
+                ? sizeof(attackItems) / sizeof(attackItems[0])
+                : sizeof(pentestItems) / sizeof(pentestItems[0]);
+            categoryIndex = (categoryIndex + 1) % count;
+            draw_category();
+        }
+        else if (screen == SCREEN_SNIFFER)
+            sniffer_step_channel(1);
         else if (screen == SCREEN_BLEJAM)
             change_blejam_power(1);
         else if (screen == SCREEN_MUSIC)
@@ -266,20 +322,22 @@ void handle_button_event(ButtonEvent event)
         {
             switch (menuIndex)
             {
+            case MENU_ATTACKS:
+                screen = SCREEN_ATTACK_MENU;
+                categoryIndex = 0;
+                draw_category();
+                break;
+            case MENU_PENTEST:
+                screen = SCREEN_PENTEST_MENU;
+                categoryIndex = 0;
+                draw_category();
+                break;
             case MENU_SCAN_WIFI:
                 scan_wifi();
                 break;
             case MENU_SELECTED_WIFI:
                 screen = SCREEN_SELECTED_NETWORK;
                 draw_selected_network(selectedSsid, selectedRssi, selectedChannel);
-                break;
-            case MENU_DEAUTH:
-                start_selected_deauth();
-                break;
-            case MENU_BLEJAM:
-                screen = SCREEN_BLEJAM;
-                init_blejam();
-                start_blejam();
                 break;
             case MENU_MUSIC:
                 screen = SCREEN_MUSIC;
@@ -302,6 +360,34 @@ void handle_button_event(ButtonEvent event)
             else
                 select_network();
         }
+        else if (screen == SCREEN_ATTACK_MENU)
+        {
+            if (categoryIndex == 0)
+                start_selected_deauth();
+            else if (categoryIndex == 1)
+            {
+                screen = SCREEN_BLEJAM;
+                init_blejam();
+                start_blejam();
+            }
+            else
+            {
+                screen = SCREEN_MENU;
+                draw_menu(menuIndex, bootResetReason);
+            }
+        }
+        else if (screen == SCREEN_PENTEST_MENU)
+        {
+            if (categoryIndex < SNIFF_MODE_COUNT)
+                start_pentest_mode(categoryIndex);
+            else
+            {
+                screen = SCREEN_MENU;
+                draw_menu(menuIndex, bootResetReason);
+            }
+        }
+        else if (screen == SCREEN_SNIFFER)
+            return_to_menu();
         else if (screen == SCREEN_MUSIC)
         {
             music_toggle_playback();
@@ -352,6 +438,17 @@ void ui_update()
 
     if (screen == SCREEN_BLEJAM)
         perform_blejam();
+
+    if (screen == SCREEN_SNIFFER && sniffer_update() && millis() - lastSnifferUiMs >= 200)
+    {
+        SnifferSnapshot stats;
+        sniffer_get_snapshot(&stats);
+        if (activeSniffMode == SNIFF_BEACON)
+            draw_beacon_list(stats);
+        else
+            draw_sniffer_screen(sniffTitles[activeSniffMode], stats);
+        lastSnifferUiMs = millis();
+    }
 
     if (screen == SCREEN_MUSIC && music_update())
         draw_current_music();
