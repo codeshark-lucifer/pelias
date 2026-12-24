@@ -5,6 +5,7 @@ void init_io()
     init_buttons();
     init_display();
     init_speaker();
+    init_radio();
 
     display.clearDisplay();
     display.setTextSize(1);

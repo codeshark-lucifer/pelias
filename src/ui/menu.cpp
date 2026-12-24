@@ -2,8 +2,10 @@
 
 #include <definitions.h>
 #include <WiFi.h>
-#include <esp_system.h>
+#include <esp_wifi.h>
 #include <attacks/deauth.h>
+#include <attacks/blejam.h>
+#include <utils/music.h>
 #include <ui/screens.h>
 
 #include <string.h>
@@ -16,6 +18,8 @@ enum Screen
     SCREEN_SCANNING,
     SCREEN_SCAN_RESULTS,
     SCREEN_SELECTED_NETWORK,
+    SCREEN_BLEJAM,
+    SCREEN_MUSIC,
     SCREEN_NETWORK_INFO
 };
 
@@ -40,6 +44,14 @@ uint32_t scanStartedMs = 0;
 uint8_t scanAnimationFrame = 0;
 bool scanFinished = false;
 int pendingScanResult = 0;
+
+void draw_current_music()
+{
+    const uint8_t index = music_selected_track();
+    const BuzzerTrack &track = MUSIC_TRACKS[index];
+    draw_music_player(track.name, index, MUSIC_TRACK_COUNT, music_is_playing(),
+                      music_current_note(), track.noteCount);
+}
 
 void scan_wifi()
 {
@@ -147,6 +159,29 @@ void stop_deauth_if_running()
     }
 }
 
+void return_to_menu()
+{
+    if (screen == SCREEN_MENU)
+        return;
+
+    if (screen == SCREEN_SCANNING)
+    {
+        if (WiFi.scanComplete() == WIFI_SCAN_RUNNING)
+            esp_wifi_scan_stop();
+        WiFi.scanDelete();
+        scanFinished = false;
+    }
+
+    if (screen == SCREEN_BLEJAM)
+        stop_blejam();
+    if (screen == SCREEN_MUSIC)
+        music_stop();
+    stop_deauth_if_running();
+
+    screen = SCREEN_MENU;
+    draw_menu(menuIndex, bootResetReason);
+}
+
 void start_selected_deauth()
 {
     if (selectedNetworkIndex < 0)
@@ -181,9 +216,7 @@ void handle_button_event(ButtonEvent event)
 {
     if (event == EV_OK_DOWN_COMBO)
     {
-        Serial.println(F("[RESET] OK + Down pressed; restarting"));
-        Serial.flush();
-        esp_restart();
+        return_to_menu();
         return;
     }
 
@@ -201,6 +234,13 @@ void handle_button_event(ButtonEvent event)
         }
         else if (screen == SCREEN_SCAN_RESULTS)
             move_network(-1);
+        else if (screen == SCREEN_BLEJAM)
+            change_blejam_power(-1);
+        else if (screen == SCREEN_MUSIC)
+        {
+            music_select(-1);
+            draw_current_music();
+        }
         break;
 
     case EV_DOWN_DOWN:
@@ -212,6 +252,13 @@ void handle_button_event(ButtonEvent event)
         }
         else if (screen == SCREEN_SCAN_RESULTS)
             move_network(1);
+        else if (screen == SCREEN_BLEJAM)
+            change_blejam_power(1);
+        else if (screen == SCREEN_MUSIC)
+        {
+            music_select(1);
+            draw_current_music();
+        }
         break;
 
     case EV_OK_DOWN:
@@ -229,6 +276,16 @@ void handle_button_event(ButtonEvent event)
             case MENU_DEAUTH:
                 start_selected_deauth();
                 break;
+            case MENU_BLEJAM:
+                screen = SCREEN_BLEJAM;
+                init_blejam();
+                start_blejam();
+                break;
+            case MENU_MUSIC:
+                screen = SCREEN_MUSIC;
+                music_stop();
+                draw_current_music();
+                break;
             case MENU_SLEEP:
                 play_sleep_animation();
                 sleep_now();
@@ -236,22 +293,27 @@ void handle_button_event(ButtonEvent event)
             }
         }
         else if (screen == SCREEN_SCAN_RESULTS)
-            select_network();
-        else
         {
-            stop_deauth_if_running();
-            screen = SCREEN_MENU;
-            draw_menu(menuIndex, bootResetReason);
+            if (scanCount <= 0)
+            {
+                screen = SCREEN_MENU;
+                draw_menu(menuIndex, bootResetReason);
+            }
+            else
+                select_network();
         }
+        else if (screen == SCREEN_MUSIC)
+        {
+            music_toggle_playback();
+            draw_current_music();
+        }
+        else
+            return_to_menu();
         break;
 
     case EV_OK_HOLD:
         if (screen != SCREEN_MENU)
-        {
-            stop_deauth_if_running();
-            screen = SCREEN_MENU;
-            draw_menu(menuIndex, bootResetReason);
-        }
+            return_to_menu();
         break;
 
     default:
@@ -287,4 +349,10 @@ void ui_update()
             lastSnifferHits = hits;
         }
     }
+
+    if (screen == SCREEN_BLEJAM)
+        perform_blejam();
+
+    if (screen == SCREEN_MUSIC && music_update())
+        draw_current_music();
 }

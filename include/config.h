@@ -19,3 +19,19 @@
 
 // --- Speaker ---
 #define BUZZER_PIN 17
+
+
+// -- NRF24L01 --
+// VSPI (Module #1)
+#define RF01_SCK  18
+#define RF01_MOSI 38   
+#define RF01_MISO 39   
+#define RF01_CSN  21
+#define RF01_CE   1
+
+// HSPI (Module #2)
+#define RF02_SCK  9
+#define RF02_MOSI 8
+#define RF02_MISO 7
+#define RF02_CSN  15
+#define RF02_CE   2

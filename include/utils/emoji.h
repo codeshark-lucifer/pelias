@@ -7,7 +7,8 @@ enum EyeMood : uint8_t
     EYE_SURPRISED, EYE_WINK, EYE_LOVE, EYE_MOOD_COUNT
 };
 
-inline void draw_one_eye(int cx, int cy, int w, int h, EyeMood mood, bool isLeft)
+inline void draw_one_eye(int cx, int cy, int w, int h, EyeMood mood, bool isLeft,
+                         int gazeX = 0, int gazeY = 0)
 {
     if (h <= 4) // closed eye
     {
@@ -39,6 +40,16 @@ inline void draw_one_eye(int cx, int cy, int w, int h, EyeMood mood, bool isLeft
         break;
     default:
         break;
+    }
+
+    // Give open and sleepy eyes a clear pupil so they read as a face.
+    if ((mood == EYE_NORMAL || mood == EYE_SURPRISED || mood == EYE_TIRED) && h >= 8)
+    {
+        const int pupilRadius = min(5, min(w, h) / 4);
+        const int pupilX = cx + (isLeft ? 3 : -3) + gazeX;
+        const int pupilY = (mood == EYE_TIRED ? cy + h / 4 : cy) + gazeY;
+        display.fillCircle(pupilX, pupilY, pupilRadius, SH110X_BLACK);
+        display.drawPixel(pupilX - 1, pupilY - 1, SH110X_WHITE);
     }
 }
 

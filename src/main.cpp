@@ -8,6 +8,10 @@
 Adafruit_SH1106G display(SCREEN_WIDTH, SCREEN_HEIGHT,
                          OLED_MOSI, OLED_CLK, OLED_DC, OLED_RESET, OLED_CS);
 
+RF24 radio1(RF01_CE, RF01_CSN);
+RF24 radio2(RF02_CE, RF02_CSN);
+SPIClass * hspi = new SPIClass(HSPI);
+
 // Override used by the raw-frame experiment. See the README compatibility note.
 extern "C" int ieee80211_raw_frame_sanity_check(int32_t a, int32_t b, int32_t c)
 {

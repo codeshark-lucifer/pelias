@@ -108,10 +108,9 @@ ButtonEvent pull_button_event()
         }
         else
         {
-            const unsigned long downAt = buttons[1].pressedAt;
-            const unsigned long okAt = buttons[2].pressedAt;
-            const unsigned long pressGap = downAt > okAt ? downAt - okAt : okAt - downAt;
-            if (!okDownComboReported && pressGap <= CHORD_WINDOW_MS)
+            // Treat OK + Down as a back chord whenever both are held.
+            // This remains reliable even if the user presses one button slightly earlier.
+            if (!okDownComboReported)
             {
                 // The combo takes priority over queued individual button actions.
                 pendingHead = pendingTail = 0;

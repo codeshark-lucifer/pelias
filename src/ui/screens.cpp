@@ -1,31 +1,112 @@
 #include <ui/screens.h>
 
 #include <utils/display.h>
+#include <utils/speaker.h>
 
+#include <stdio.h>
 #include <string.h>
 #include "utils/emoji.h"
 
 namespace
 {
-const char *menuItems[] = {"Scan WiFi", "Selected WiFi", "Deauth", "Sleep"};
+const char *menuItems[] = {"Scan WiFi", "Selected WiFi", "Deauth", "BLEJAM", "Music", "Sleep"};
 constexpr uint8_t NETWORKS_PER_PAGE = 4;
+constexpr uint8_t MENU_VISIBLE_ITEMS = 4;
+
+void draw_header(const __FlashStringHelper *title, const char *tag)
+{
+    display.setTextSize(1);
+    display.setTextColor(SH110X_WHITE);
+    display.setCursor(3, 3);
+    display.print(title);
+    display.setCursor(96, 3);
+    display.print(tag);
+    display.drawFastHLine(0, 13, SCREEN_WIDTH, SH110X_WHITE);
+}
+
+void draw_footer(const __FlashStringHelper *hint)
+{
+    display.drawFastHLine(0, 54, SCREEN_WIDTH, SH110X_WHITE);
+    display.setCursor(4, 57);
+    display.setTextSize(1);
+    display.setTextColor(SH110X_WHITE);
+    display.print(hint);
+}
+
+void draw_signal(int32_t rssi, int x, int y)
+{
+    const uint8_t bars = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : rssi >= -90 ? 1 : 0;
+    for (uint8_t i = 0; i < 4; ++i)
+    {
+        const int h = 2 + i * 2;
+        if (i < bars)
+            display.fillRect(x + i * 4, y + 8 - h, 3, h, SH110X_WHITE);
+        else
+            display.drawRect(x + i * 4, y + 8 - h, 3, h, SH110X_WHITE);
+    }
+}
+
+void draw_face_mouth(bool sleepy)
+{
+    if (sleepy)
+    {
+        display.drawRoundRect(61, 50, 7, 4, 2, SH110X_WHITE);
+        return;
+    }
+
+    display.drawLine(53, 49, 58, 52, SH110X_WHITE);
+    display.drawLine(58, 52, 64, 53, SH110X_WHITE);
+    display.drawLine(64, 53, 70, 52, SH110X_WHITE);
+    display.drawLine(70, 52, 75, 49, SH110X_WHITE);
+}
 }
 
 void draw_menu(uint8_t selectedItem, int bootResetReason)
 {
     display.clearDisplay();
-    display.setTextSize(1);
-    display.setTextColor(SH110X_WHITE);
-    display.setCursor(0, 0);
-    display.print(F("Pelias Menu R"));
-    display.println(bootResetReason);
+    char resetTag[8];
+    snprintf(resetTag, sizeof(resetTag), "R%d", bootResetReason);
+    draw_header(F("PELIAS"), resetTag);
 
-    for (uint8_t i = 0; i < MENU_ITEM_COUNT; ++i)
+    // Keep the selected item inside a four-row viewport as the menu grows.
+    uint8_t firstItem = 0;
+    if (selectedItem >= MENU_VISIBLE_ITEMS)
+        firstItem = selectedItem - MENU_VISIBLE_ITEMS + 1;
+
+    for (uint8_t row = 0; row < MENU_VISIBLE_ITEMS; ++row)
     {
-        display.setCursor(0, 16 + i * 12);
-        display.print(i == selectedItem ? "> " : "  ");
-        display.println(menuItems[i]);
+        const uint8_t item = firstItem + row;
+        if (item >= MENU_ITEM_COUNT)
+            break;
+
+        const int y = 16 + row * 9;
+        if (item == selectedItem)
+        {
+            display.fillRoundRect(3, y, 118, 9, 3, SH110X_WHITE);
+            display.setTextColor(SH110X_BLACK);
+        }
+        else
+            display.setTextColor(SH110X_WHITE);
+        display.setCursor(8, y + 1);
+        display.print(item == selectedItem ? F("> ") : F("  "));
+        display.println(menuItems[item]);
     }
+
+    if (MENU_ITEM_COUNT > MENU_VISIBLE_ITEMS)
+    {
+        const int trackY = 16;
+        const int trackHeight = MENU_VISIBLE_ITEMS * 9;
+        int thumbHeight = trackHeight * MENU_VISIBLE_ITEMS / MENU_ITEM_COUNT;
+        if (thumbHeight < 3)
+            thumbHeight = 3;
+        const int maxThumbOffset = trackHeight - thumbHeight;
+        const int maxSelection = MENU_ITEM_COUNT - 1;
+        const int thumbY = trackY + (maxSelection ? (maxThumbOffset * selectedItem) / maxSelection : 0);
+        display.drawRoundRect(123, trackY, 4, trackHeight, 2, SH110X_WHITE);
+        display.fillRoundRect(123, thumbY, 4, thumbHeight, 2, SH110X_WHITE);
+    }
+
+    draw_footer(F("UP/DN scroll   OK open"));
     display.display();
 }
 
@@ -44,13 +125,13 @@ void play_startup_animation()
         display.print(F("Pelias starting"));
 
         const int eyeHeight = 36 * eyeOpenSteps[i] / 100;
-        draw_one_eye(41 + gazeOffsets[i], 32, 36, eyeHeight, EYE_NORMAL, true);
-        draw_one_eye(87 + gazeOffsets[i], 32, 36, eyeHeight, EYE_NORMAL, false);
+        draw_one_eye(41 + gazeOffsets[i], 29, 36, eyeHeight, EYE_NORMAL, true);
+        draw_one_eye(87 + gazeOffsets[i], 29, 36, eyeHeight, EYE_NORMAL, false);
+        draw_face_mouth(false);
 
-        display.setCursor(45, 57);
-        display.print(i + 1 == sizeof(eyeOpenSteps) / sizeof(eyeOpenSteps[0])
-                          ? F("Ready!")
-                          : F("Waking up..."));
+        const bool ready = i + 1 == sizeof(eyeOpenSteps) / sizeof(eyeOpenSteps[0]);
+        display.setCursor(ready ? 46 : 28, 56);
+        display.print(ready ? F("Ready!") : F("Waking up..."));
         display.display();
         delay(FRAME_DELAY_MS);
     }
@@ -58,24 +139,23 @@ void play_startup_animation()
 
 void draw_scan_animation(uint8_t frame)
 {
-    static const int8_t gazeOffsets[] = {-14, 0, 14, 0, 14, 0, -14, 0, 0, 0};
-    const uint8_t phase = frame % (sizeof(gazeOffsets) / sizeof(gazeOffsets[0]));
-    const int8_t gazeOffset = gazeOffsets[phase];
+    static const int8_t gazeX[] = {-5, -3, 0, 3, 5, 2, -2, 0, 0, 0};
+    static const int8_t gazeY[] = {0, -1, 0, 1, 0, 1, 0, -1, 0, 0};
+    constexpr uint8_t FRAME_COUNT = sizeof(gazeX) / sizeof(gazeX[0]);
+    const uint8_t phase = frame % FRAME_COUNT;
     const bool blink = phase == 8;
 
     display.clearDisplay();
-    display.setTextSize(1);
-    display.setTextColor(SH110X_WHITE);
-    display.setCursor(27, 0);
-    display.print(F("Searching WiFi"));
+    draw_header(F("SEARCHING"), "WIFI");
 
-    // Reuse emoji.h's eye drawing and animate its gaze while scanning.
-    const int eyeHeight = blink ? 4 : 36;
-    draw_one_eye(41 + gazeOffset, 32, 36, eyeHeight, EYE_NORMAL, true);
-    draw_one_eye(87 + gazeOffset, 32, 36, eyeHeight, EYE_NORMAL, false);
+    // Keep the face still and move only the pupils to scan nearby directions.
+    const int eyeHeight = blink ? 4 : 34;
+    draw_one_eye(41, 31, 36, eyeHeight, EYE_NORMAL, true, gazeX[phase], gazeY[phase]);
+    draw_one_eye(87, 31, 36, eyeHeight, EYE_NORMAL, false, gazeX[phase], gazeY[phase]);
+    if (!blink)
+        display.drawRoundRect(61, 49, 6, 4, 2, SH110X_WHITE);
 
-    display.setCursor(35, 57);
-    display.print(F("Looking around..."));
+    draw_footer(F("Looking nearby..."));
     display.display();
 }
 
@@ -93,17 +173,27 @@ void play_sleep_animation()
         display.print(F("Going to sleep"));
 
         const int eyeHeight = 36 * eyeOpenSteps[i] / 100;
-        draw_one_eye(41, 32, 36, eyeHeight, EYE_TIRED, true);
-        draw_one_eye(87, 32, 36, eyeHeight, EYE_TIRED, false);
+        draw_one_eye(41, 29, 36, eyeHeight, EYE_TIRED, true);
+        draw_one_eye(87, 29, 36, eyeHeight, EYE_TIRED, false);
+        draw_face_mouth(true);
 
-        display.setCursor(102, 17);
+        display.setCursor(112, 18);
         if (i >= 4)
             display.print(F("z"));
         if (i >= 6)
+        {
+            display.setCursor(118, 10);
             display.print(F("Z"));
-        display.setCursor(45, 57);
-        display.print(i < 7 ? F("Getting sleepy...") : F("Good night!"));
+        }
+        const bool asleep = i >= 7;
+        display.setCursor(asleep ? 31 : 13, 56);
+        display.print(asleep ? F("Good night!") : F("Getting sleepy..."));
         display.display();
+        // Two soft descending tones follow the eyelids as they close.
+        if (i == 5)
+            tone(BUZZER_PIN, 440, 130);
+        else if (i == 7)
+            tone(BUZZER_PIN, 330, 180);
         delay(FRAME_DELAY_MS);
     }
 }
@@ -111,35 +201,46 @@ void play_sleep_animation()
 void draw_scan_results(const ScannedNetwork *networks, int count, int selectedIndex)
 {
     display.clearDisplay();
-    display.setTextSize(1);
-    display.setTextColor(SH110X_WHITE);
-    display.setCursor(0, 0);
     if (count <= 0)
     {
-        display.println(F("No WiFi networks"));
-        display.setCursor(0, 16);
-        display.println(F("OK: menu"));
+        draw_header(F("NETWORKS"), "SCAN");
+        display.setCursor(10, 25);
+        display.println(F("No networks found"));
+        draw_footer(F("OK: menu"));
     }
     else
     {
-        display.printf("WiFi %d/%d\n", selectedIndex + 1, count);
-        int first = selectedIndex - NETWORKS_PER_PAGE + 1;
+        char pageTag[8];
+        snprintf(pageTag, sizeof(pageTag), "%d/%d", selectedIndex + 1, count);
+        draw_header(F("NETWORKS"), pageTag);
+
+        int first = selectedIndex - (NETWORKS_PER_PAGE - 1);
         if (first < 0)
             first = 0;
 
         for (int row = 0; row < NETWORKS_PER_PAGE && first + row < count; ++row)
         {
             const int index = first + row;
-            display.setCursor(0, 13 + row * 12);
-            display.print(index == selectedIndex ? "> " : "  ");
+            const int y = 16 + row * 9;
+            if (index == selectedIndex)
+            {
+                display.fillRoundRect(2, y, 124, 9, 2, SH110X_WHITE);
+                display.setTextColor(SH110X_BLACK);
+            }
+            else
+                display.setTextColor(SH110X_WHITE);
+            display.setCursor(6, y);
+            display.print(index == selectedIndex ? F("> ") : F("  "));
             const char *ssid = networks[index].ssid[0]
                                    ? networks[index].ssid
                                    : "<hidden>";
             char shortSsid[18];
             strncpy(shortSsid, ssid, sizeof(shortSsid) - 1);
             shortSsid[sizeof(shortSsid) - 1] = '\0';
-            display.println(shortSsid);
+            display.print(shortSsid);
         }
+        display.setTextColor(SH110X_WHITE);
+        draw_footer(F("UP/DN browse  OK open"));
     }
     display.display();
 }
@@ -147,26 +248,29 @@ void draw_scan_results(const ScannedNetwork *networks, int count, int selectedIn
 void draw_selected_network(const String &ssid, int32_t rssi, int channel)
 {
     display.clearDisplay();
-    display.setTextSize(1);
-    display.setTextColor(SH110X_WHITE);
-    display.setCursor(0, 0);
-    display.println(F("Selected WiFi"));
+    draw_header(F("SELECTED"), "INFO");
     if (ssid.length() == 0)
     {
-        display.setCursor(0, 16);
+        display.setCursor(8, 27);
         display.println(F("No network selected"));
     }
     else
     {
-        display.setCursor(0, 16);
-        display.println(ssid);
-        display.setCursor(0, 30);
-        display.printf("RSSI: %ld dBm", (long)rssi);
-        display.setCursor(0, 42);
-        display.printf("Channel: %d", channel);
+        display.setCursor(5, 19);
+        display.setTextSize(2);
+        String shownSsid = ssid;
+        if (shownSsid.length() > 12)
+            shownSsid = shownSsid.substring(0, 12);
+        display.print(shownSsid);
+        display.setTextSize(1);
+        display.drawRoundRect(4, 39, 120, 12, 3, SH110X_WHITE);
+        display.setCursor(9, 42);
+        display.printf("%ld dBm", (long)rssi);
+        display.setCursor(77, 42);
+        display.printf("CH %d", channel);
+        draw_signal(rssi, 105, 17);
     }
-    display.setCursor(0, 56);
-    display.print(F("OK: menu"));
+    draw_footer(F("OK: menu  HOLD: back"));
     display.display();
 }
 
@@ -196,5 +300,31 @@ void draw_network_info(const String &ssid, uint32_t sentFrames)
         display.print(F("TX"));
         display.setTextColor(SH110X_WHITE);
     }
+    display.display();
+}
+
+void draw_music_player(const char *trackName, uint8_t trackIndex, uint8_t trackCount,
+                       bool playing, uint8_t noteIndex, uint8_t noteCount)
+{
+    char trackTag[8];
+    snprintf(trackTag, sizeof(trackTag), "%u/%u", trackIndex + 1, trackCount);
+
+    display.clearDisplay();
+    draw_header(F("MUSIC"), trackTag);
+    display.setCursor(8, 21);
+    display.print(trackName);
+
+    display.drawRoundRect(8, 34, 112, 9, 3, SH110X_WHITE);
+    if (playing && noteCount > 0)
+    {
+        int progressWidth = (noteIndex * 108) / noteCount;
+        if (progressWidth < 3)
+            progressWidth = 3;
+        display.fillRoundRect(10, 36, progressWidth, 5, 2, SH110X_WHITE);
+    }
+
+    display.setCursor(8, 47);
+    display.print(playing ? F("PLAYING") : F("STOPPED"));
+    draw_footer(playing ? F("UP/DN track  OK stop") : F("UP/DN track  OK play"));
     display.display();
 }
