@@ -228,6 +228,7 @@ namespace
       if (screen == SCREEN_MENU)
       {
         menuIndex = (menuIndex + MENU_ITEM_COUNT - 1) % MENU_ITEM_COUNT;
+        beep(1200, 25);
         drawMenu();
       }
       else if (screen == SCREEN_SCAN_RESULTS)
@@ -237,6 +238,7 @@ namespace
       if (screen == SCREEN_MENU)
       {
         menuIndex = (menuIndex + 1) % MENU_ITEM_COUNT;
+        beep(1200, 25);
         drawMenu();
       }
       else if (screen == SCREEN_SCAN_RESULTS)
