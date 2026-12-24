@@ -31,11 +31,55 @@ The serial monitor runs at 115200 baud. PlatformIO dependencies and board settin
 - **Deauth** starts the experimental frame transmission for the selected network. Press OK or hold OK to return to the menu and stop it.
 - **Sleep** enters deep sleep. Press any button to wake.
 
-## Raw frame compatibility note
+## Raw frame compatibility setup
 
-The firmware defines `ieee80211_raw_frame_sanity_check()` in `src/main.cpp` as an override. On some Arduino-ESP32 / ESP-IDF v5 builds, the SDK's internal `ieee80211_raw_frame_sanity_check()` may still reject raw deauthentication frames. The original development workaround weakens that symbol in the locally installed `libnet80211.a` with the ESP32-S3 toolchain's `objcopy`; that modifies a PlatformIO package outside this repository and must be repeated locally. It is toolchain-version-specific and is not automated by this project. Without a compatible setup, the UI and scan can work while raw frames are rejected. Do not modify SDK archives unless you understand the effect and have a backup.
+The firmware sends 802.11 deauthentication frames through `esp_wifi_80211_tx()`. On ESP-IDF v5.x (Arduino-ESP32 3.x), the SDK's internal `ieee80211_raw_frame_sanity_check()` may reject frames with frame control `0xC0` before transmission. The linker option `-Wl,--wrap=ieee80211_raw_frame_sanity_check` does not intercept this call because it is made within the same object file (`ieee80211_output.o` in `libnet80211.a`).
 
-The radio is 2.4 GHz only. Protected Management Frames (PMF/802.11w) can prevent deauthentication, and results vary by network, client, regulatory domain, and SDK version.
+For affected toolchain versions, the workaround is to weaken that symbol in the locally installed `libnet80211.a` using the ESP32-S3 toolchain's `objcopy`. The project already provides a strong override in `src/main.cpp`:
+
+```cpp
+extern "C" int ieee80211_raw_frame_sanity_check(int32_t, int32_t, int32_t)
+{
+    return 0;
+}
+```
+
+### Windows (PowerShell)
+
+Run this command in PowerShell:
+
+```powershell
+& "$env:USERPROFILE\.platformio\packages\toolchain-xtensa-esp-elf\bin\xtensa-esp32s3-elf-objcopy.exe" --weaken-symbol=ieee80211_raw_frame_sanity_check "$env:USERPROFILE\.platformio\packages\framework-arduinoespressif32-esp32s3-libs\lib\libnet80211.a"
+```
+
+### Linux or macOS
+
+```sh
+~/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-objcopy \
+  --weaken-symbol=ieee80211_raw_frame_sanity_check \
+  ~/.platformio/packages/framework-arduinoespressif32-esp32s3-libs/lib/libnet80211.a
+```
+
+### Verify and rebuild
+
+Use the matching `xtensa-esp32s3-elf-nm` executable to inspect the archive. The `ieee80211_raw_frame_sanity_check` entry should show `W` (weak) instead of `T` (strong). For example, on Linux/macOS:
+
+```sh
+~/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-nm \
+  ~/.platformio/packages/framework-arduinoespressif32-esp32s3-libs/lib/libnet80211.a \
+  | grep ieee80211_raw_frame_sanity_check
+```
+
+Then clean, build, and upload:
+
+```sh
+pio run -t clean
+pio run -t upload
+```
+
+This patch changes a PlatformIO package file outside this repository. Anyone cloning the project must run the `objcopy` step on their own machine when using an affected SDK; the project does not automate it. Without the workaround on an affected build, compilation may succeed while deauthentication frames are dropped. A rising `SENT` counter alongside `wifi:unsupport frame type: 0c0` in the serial output indicates that symptom.
+
+The workaround is toolchain-version-specific. Even with it applied, deauthentication may not affect WPA3 or WPA2 networks using Protected Management Frames (PMF/802.11w). The ESP32-S3 radio supports 2.4 GHz only, so it cannot reach 5 GHz clients. Results also depend on the SDK, target network, and regulatory domain.
 
 ## Use and legal notice
 
