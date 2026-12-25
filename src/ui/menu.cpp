@@ -9,6 +9,7 @@
 #include <attacks/beacon.h>
 
 #include <utils/music.h>
+#include <utils/emoji.h>
 #include <ui/screens.h>
 #include <wifi/sniffer.h>
 
@@ -28,7 +29,8 @@ namespace
         SCREEN_MUSIC,
         SCREEN_NETWORK_INFO,
         SCREEN_SNIFFER,
-        SCREEN_BEACON_SPAM
+        SCREEN_BEACON_SPAM,
+        SCREEN_VIRTUAL_PET
     };
 
     constexpr int MAX_SCAN_NETWORKS = 64;
@@ -46,6 +48,15 @@ namespace
     uint8_t categoryIndex = 0;
     SniffMode activeSniffMode = SNIFF_PROBE_REQ;
     uint32_t lastSnifferUiMs = 0;
+    uint32_t lastPetTickMs = 0;
+    uint32_t lastPetAnimationMs = 0;
+    uint32_t petReactionUntilMs = 0;
+    uint8_t petReaction = EYE_HAPPY;
+    uint8_t petAnimationFrame = 1;
+    uint8_t petOptionIndex = 0;
+    uint8_t petFood = 3;
+    uint8_t petJoy = 3;
+    uint8_t petEnergy = 3;
     int bootResetReason = 0;
     int scanCount = 0;
     int networkIndex = 0;
@@ -62,6 +73,66 @@ namespace
     uint8_t scanAnimationFrame = 0;
     bool scanFinished = false;
     int pendingScanResult = 0;
+
+    void return_to_menu();
+
+    void adjust_pet_stat(uint8_t &stat, int amount)
+    {
+        int value = (int)stat + amount;
+        if (value < 0) value = 0;
+        if (value > 5) value = 5;
+        stat = (uint8_t)value;
+    }
+
+    void draw_pet()
+    {
+        uint8_t expression = petJoy <= 1 || petFood == 0 ? EYE_SAD
+                             : petEnergy <= 1 ? EYE_TIRED : EYE_HAPPY;
+        if ((int32_t)(petReactionUntilMs - millis()) > 0)
+            expression = petReaction;
+        draw_virtual_pet(petOptionIndex, petFood, petJoy, petEnergy,
+                         expression, petAnimationFrame);
+    }
+
+    void react_to_pet_action(uint8_t expression)
+    {
+        petReaction = expression;
+        petReactionUntilMs = millis() + 1200;
+        draw_pet();
+    }
+
+    void choose_pet_action()
+    {
+        switch (petOptionIndex)
+        {
+        case 0: // Feed
+            adjust_pet_stat(petFood, 2);
+            adjust_pet_stat(petJoy, 1);
+            beep(1500, 35);
+            react_to_pet_action(EYE_LOVE);
+            break;
+        case 1: // Play
+            if (petEnergy > 0)
+            {
+                adjust_pet_stat(petFood, -1);
+                adjust_pet_stat(petEnergy, -1);
+                adjust_pet_stat(petJoy, 2);
+                beep(1800, 45);
+                react_to_pet_action(EYE_HAPPY);
+            }
+            else
+                react_to_pet_action(EYE_SAD);
+            break;
+        case 2: // Rest
+            adjust_pet_stat(petEnergy, 2);
+            beep(700, 50);
+            react_to_pet_action(EYE_TIRED);
+            break;
+        default:
+            return_to_menu();
+            break;
+        }
+    }
 
     void draw_current_music()
     {
@@ -262,6 +333,10 @@ namespace
             return;
         }
 
+        // Give the same navigation cue for Up and Down on every screen.
+        if (event == EV_UP_DOWN || event == EV_DOWN_DOWN)
+            beep(1200, 25);
+
         if (screen == SCREEN_SCANNING)
             return;
 
@@ -271,7 +346,6 @@ namespace
             if (screen == SCREEN_MENU)
             {
                 menuIndex = (menuIndex + MENU_ITEM_COUNT - 1) % MENU_ITEM_COUNT;
-                beep(1200, 25);
                 draw_menu(menuIndex, bootResetReason);
             }
             else if (screen == SCREEN_SCAN_RESULTS)
@@ -295,13 +369,17 @@ namespace
                 music_select(-1);
                 draw_current_music();
             }
+            else if (screen == SCREEN_VIRTUAL_PET)
+            {
+                petOptionIndex = (petOptionIndex + 3) % 4;
+                draw_pet();
+            }
             break;
 
         case EV_DOWN_DOWN:
             if (screen == SCREEN_MENU)
             {
                 menuIndex = (menuIndex + 1) % MENU_ITEM_COUNT;
-                beep(1200, 25);
                 draw_menu(menuIndex, bootResetReason);
             }
             else if (screen == SCREEN_SCAN_RESULTS)
@@ -324,6 +402,11 @@ namespace
             {
                 music_select(1);
                 draw_current_music();
+            }
+            else if (screen == SCREEN_VIRTUAL_PET)
+            {
+                petOptionIndex = (petOptionIndex + 1) % 4;
+                draw_pet();
             }
             break;
 
@@ -353,6 +436,15 @@ namespace
                     screen = SCREEN_MUSIC;
                     music_stop();
                     draw_current_music();
+                    break;
+                case MENU_VIRTUAL_PET:
+                    screen = SCREEN_VIRTUAL_PET;
+                    petOptionIndex = 0;
+                    lastPetTickMs = millis();
+                    lastPetAnimationMs = lastPetTickMs;
+                    petReactionUntilMs = 0;
+                    petAnimationFrame = 1;
+                    draw_pet();
                     break;
                 case MENU_SLEEP:
                     play_sleep_animation();
@@ -404,6 +496,8 @@ namespace
             }
             else if (screen == SCREEN_SNIFFER)
                 return_to_menu();
+            else if (screen == SCREEN_VIRTUAL_PET)
+                choose_pet_action();
             else if (screen == SCREEN_MUSIC)
             {
                 music_toggle_playback();
@@ -471,4 +565,21 @@ void ui_update()
 
     if (screen == SCREEN_MUSIC && music_update())
         draw_current_music();
+
+    if (screen == SCREEN_VIRTUAL_PET && millis() - lastPetTickMs >= 60000)
+    {
+        lastPetTickMs += 60000;
+        adjust_pet_stat(petFood, -1);
+        adjust_pet_stat(petEnergy, -1);
+        if (petFood == 0)
+            adjust_pet_stat(petJoy, -1);
+        draw_pet();
+    }
+
+    if (screen == SCREEN_VIRTUAL_PET && millis() - lastPetAnimationMs >= 180)
+    {
+        lastPetAnimationMs = millis();
+        ++petAnimationFrame;
+        draw_pet();
+    }
 }

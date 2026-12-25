@@ -130,6 +130,15 @@ void start_blejam()
     if (blejamActive)
         return;
 
+    // Each nRF24 is optional and is driven by its own SPI bus. Do not
+    // suspend Wi-Fi/Bluetooth or report an active session if neither is ready.
+    if (!radio1Connected && !radio2Connected)
+    {
+        Serial.println("BLEJAM not started: no nRF24 radio detected");
+        draw_power_screen();
+        return;
+    }
+
     previousWifiMode = WiFi.getMode();
     previousBluetoothRunning = btStarted();
 
