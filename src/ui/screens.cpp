@@ -433,9 +433,8 @@ void draw_scan_results(const ScannedNetwork *networks, int count, int selectedIn
     }
     else
     {
-        char pageTag[8];
-        snprintf(pageTag, sizeof(pageTag), "%d/%d", selectedIndex + 1, count);
-        draw_header(F("NETWORKS"), pageTag);
+        const String pageTag = String(selectedIndex + 1) + "/" + String(count);
+        draw_header(F("NETWORKS"), pageTag.c_str());
 
         int first = selectedIndex - (NETWORKS_PER_PAGE - 1);
         if (first < 0)
@@ -453,14 +452,21 @@ void draw_scan_results(const ScannedNetwork *networks, int count, int selectedIn
             else
                 display.setTextColor(SH110X_WHITE);
             display.setCursor(6, y);
-            display.print(index == selectedIndex ? F("> ") : F("  "));
+            display.print(index == selectedIndex ? F(">") : F(" "));
             const char *ssid = networks[index].ssid[0]
                                    ? networks[index].ssid
                                    : "<hidden>";
-            char shortSsid[18];
+            char shortSsid[16];
             strncpy(shortSsid, ssid, sizeof(shortSsid) - 1);
             shortSsid[sizeof(shortSsid) - 1] = '\0';
+            display.setCursor(12, y);
             display.print(shortSsid);
+
+            display.drawFastVLine(104, y + 1, 7,
+                                  index == selectedIndex ? SH110X_BLACK : SH110X_WHITE);
+            const int channelX = networks[index].channel >= 10 ? 111 : 117;
+            display.setCursor(channelX, y);
+            display.print(networks[index].channel);
         }
         display.setTextColor(SH110X_WHITE);
         draw_footer(F("UP/DN browse  OK open"));

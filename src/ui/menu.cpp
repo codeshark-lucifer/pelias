@@ -7,6 +7,7 @@
 #include <attacks/deauth.h>
 #include <attacks/blejam.h>
 #include <attacks/beacon.h>
+#include <attacks/eportal.h>
 
 #include <utils/music.h>
 #include <utils/emoji.h>
@@ -26,6 +27,7 @@ namespace
         SCREEN_SCAN_RESULTS,
         SCREEN_SELECTED_NETWORK,
         SCREEN_BLEJAM,
+        SCREEN_EPORTAL,
         SCREEN_MUSIC,
         SCREEN_NETWORK_INFO,
         SCREEN_SNIFFER,
@@ -35,7 +37,7 @@ namespace
 
     constexpr int MAX_SCAN_NETWORKS = 64;
     constexpr uint32_t MIN_SCAN_ANIMATION_MS = 3500;
-    const char *const attackItems[] = {"Deauth", "BLEJAM", "Beacon", "Back"};
+    const char *const attackItems[] = {"Deauth", "BLEJAM", "Beacon", "Portal", "Back"};
     const char *const pentestItems[] = {"Probe Request Sniff", "Beacon Sniff", "Deauth Sniff",
                                         "Packet Count", "EAPOL/PMKID Scan", "Packet Monitor", "Channel Analyzer",
                                         "Channel Summary", "Raw Capture", "Detect Pwnagotchi", "Detect Pineapple", "Back"};
@@ -289,6 +291,8 @@ namespace
             sniffer_stop();
         if (screen == SCREEN_BEACON_SPAM)
             stop_beacon();
+        if (screen == SCREEN_EPORTAL)
+            stop_eportal();
         stop_deauth_if_running();
 
         screen = SCREEN_MENU;
@@ -478,6 +482,12 @@ namespace
                     init_beacon();
                     start_beacon();
                 }
+                else if (categoryIndex == 3)
+                {
+                    screen = SCREEN_EPORTAL;
+                    init_eportal();
+                    start_eportal();
+                }
                 else
                 {
                     screen = SCREEN_MENU;
@@ -496,6 +506,13 @@ namespace
             }
             else if (screen == SCREEN_SNIFFER)
                 return_to_menu();
+            else if (screen == SCREEN_EPORTAL)
+            {
+                if (eportal_is_running())
+                    stop_eportal();
+                else
+                    start_eportal();
+            }
             else if (screen == SCREEN_VIRTUAL_PET)
                 choose_pet_action();
             else if (screen == SCREEN_MUSIC)
@@ -551,6 +568,9 @@ void ui_update()
 
     if (screen == SCREEN_BEACON_SPAM)
         perform_beacon();
+
+    if (screen == SCREEN_EPORTAL)
+        perform_eportal();
 
     if (screen == SCREEN_SNIFFER && sniffer_update() && millis() - lastSnifferUiMs >= 200)
     {

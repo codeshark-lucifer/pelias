@@ -4,11 +4,11 @@
 
 #include <ui/menu.h>
 #include <ui/screens.h>
+#include <utils/radio.h>
 
 Adafruit_SH1106G display(SCREEN_WIDTH, SCREEN_HEIGHT,
                          OLED_MOSI, OLED_CLK, OLED_DC, OLED_RESET, OLED_CS);
 
-RF24 radio1(RF01_CE, RF01_CSN);
 RF24 radio2(RF02_CE, RF02_CSN);
 SPIClass * hspi = new SPIClass(HSPI);
 
@@ -28,6 +28,7 @@ void setup()
     rgbLedWrite(RGB_BUILTIN, 0, 0, 0);
 
     init_io();
+    check_radios_at_boot();
     Serial.printf("Wakeup cause: %d\n", (int)esp_sleep_get_wakeup_cause());
     play_startup_animation();
     ui_init(bootResetReason);

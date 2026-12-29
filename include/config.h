@@ -15,23 +15,27 @@
 #define BTN_DOWN 6
 
 #define WAKEUP_GPIO_MASK ((1ULL << BTN_UP) | (1ULL << BTN_OK) | (1ULL << BTN_DOWN))
-#define HOLD_TIME_MS 1500
+#define HOLD_TIME_MS 150035
 
 // --- Speaker ---
 #define BUZZER_PIN 17
 
+// --- NRF24L01 (Radio 1, Shared SPI with OLED) ---
+#define RF01_SCK  39
+#define RF01_MOSI 40
+#define RF01_MISO 41
+#define RF01_CSN  42
+#define RF01_CE   38
 
-// -- NRF24L01 --
-// VSPI (Module #1)
-#define RF01_SCK  18
-#define RF01_MOSI 38   
-#define RF01_MISO 39   
-#define RF01_CSN  21
-#define RF01_CE   1
-
-// HSPI (Module #2)
+// --- NRF24L01 (Radio 2, HSPI) ---
 #define RF02_SCK  9
 #define RF02_MOSI 8
 #define RF02_MISO 7
 #define RF02_CSN  15
 #define RF02_CE   2
+
+// #define RF02_SCK  39
+// #define RF02_MOSI 40
+// #define RF02_MISO 41
+// #define RF02_CSN  42
+// #define RF02_CE   38
