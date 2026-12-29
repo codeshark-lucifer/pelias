@@ -5,12 +5,12 @@
 #include <RF24.h>
 
 extern RF24 radio2;
+extern RF24 radio1; // <-- ADD
 extern SPIClass *hspi;
 
 inline bool init_radio()
 {
     hspi->begin(RF02_SCK, RF02_MISO, RF02_MOSI, RF02_CSN);
-
     const bool radioReady = radio2.begin(hspi);
     if (radioReady)
         radio2.powerDown();
@@ -23,12 +23,16 @@ inline bool init_radio()
 
 inline bool init_radio1()
 {
-    static RF24 radio1(RF01_CE, RF01_CSN);
+    // Use the default SPI bus for RF01 (separate from hspi used by RF02).
     SPI.begin(RF01_SCK, RF01_MISO, RF01_MOSI, RF01_CSN);
-    if (!radio1.begin(&SPI))
-        return false;
-    radio1.powerDown();
-    return true;
+
+    const bool ok = radio1.begin(&SPI);
+    if (ok)
+        radio1.powerDown();
+    else
+        Serial.println("RF01 init failed");
+
+    return ok;
 }
 
 inline void check_radios_at_boot()

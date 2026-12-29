@@ -10,6 +10,7 @@ Adafruit_SH1106G display(SCREEN_WIDTH, SCREEN_HEIGHT,
                          OLED_MOSI, OLED_CLK, OLED_DC, OLED_RESET, OLED_CS);
 
 RF24 radio2(RF02_CE, RF02_CSN);
+RF24 radio1(RF01_CE, RF01_CSN);   // <-- ADD
 SPIClass * hspi = new SPIClass(HSPI);
 
 // Override used by the raw-frame experiment. See the README compatibility note.

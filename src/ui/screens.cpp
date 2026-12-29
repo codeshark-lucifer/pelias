@@ -145,9 +145,10 @@ void draw_channel_bars(const SnifferSnapshot &stats)
     {
         const int x = 5 + i * 9;
         const int h = stats.channels[i].total == 0
-                          ? 0 : 1 + (int)((stats.channels[i].total * 11u) / peak);
-        display.drawFastVLine(x, 46 - h, h, SH110X_WHITE);
-        display.setCursor(x - 2, 46);
+                          ? 0 : 1 + (int)((stats.channels[i].total * 11ULL) / peak);
+        if (h) display.drawFastVLine(x, 46 - h, h, SH110X_WHITE);
+        if (i % 2) continue; // Leave room for two-digit labels.
+        display.setCursor(x - (i >= 9 ? 5 : 2), 46);
         display.printf("%u", (unsigned)(i + 1));
     }
 }
@@ -194,23 +195,29 @@ void draw_mode_dashboard(const char *title, const SnifferSnapshot &stats)
         draw_recent_rows(stats, "No EAPOL yet");
         draw_footer(F("UP/DN CH  OK: stop")); break;
     case SNIFF_PACKET_MONITOR:
-        display.setCursor(3, 17); display.printf("NOW %lu PPS", (unsigned long)stats.pps);
-        display.setCursor(3, 25); display.printf("PEAK %lu PPS", (unsigned long)stats.peakPps);
+    {
+        uint16_t scale = 19;
+        for (uint16_t sample : stats.ppsHistory)
+            if (sample > scale) scale = sample;
+        display.setCursor(3, 14); display.printf("NOW %lu PPS", (unsigned long)stats.pps);
+        display.setCursor(3, 22); display.printf("PEAK %lu PPS", (unsigned long)stats.peakPps);
         for (uint8_t i = 0; i < SNIFF_HISTORY_LEN; ++i)
         {
             const int x = 4 + (i * 117) / (SNIFF_HISTORY_LEN - 1);
-            const int h = stats.ppsHistory[i] > 19 ? 19 : stats.ppsHistory[i];
-            display.drawFastVLine(x, 50 - h, h, SH110X_WHITE);
+            const int h = (stats.ppsHistory[i] * 19u + scale - 1u) / scale;
+            if (h) display.drawFastVLine(x, 52 - h, h, SH110X_WHITE);
         }
-        draw_footer(F("Live PPS  OK: stop")); break;
+        draw_footer(F("Auto scale  OK: stop")); break;
+    }
     case SNIFF_CHANNEL_ANALYZER:
-        display.setCursor(3, 17); display.print(F("CHANNEL LOAD"));
+        display.setCursor(3, 17); display.print(F("PACKETS BY CHANNEL"));
         display.setCursor(3, 25); display.printf("TOTAL %lu", (unsigned long)stats.totalPackets);
         draw_channel_bars(stats);
         draw_footer(F("Auto hop  OK: stop")); break;
     case SNIFF_CHANNEL_SUMMARY:
     {
-        display.setCursor(3, 14); display.print(F("CH  PKTS  AP  DEAUTH"));
+        // The per-channel counter includes deauth and disassociation frames.
+        display.setCursor(3, 14); display.print(F("CH  PKTS AP  DISCON"));
         bool usedChannels[SNIFF_MAX_CHANNEL] = {};
         for (uint8_t i = 0; i < 4; ++i)
         {
@@ -219,6 +226,14 @@ void draw_mode_dashboard(const char *title, const SnifferSnapshot &stats)
             if (best >= SNIFF_MAX_CHANNEL) break;
             for (uint8_t c = 1; c < SNIFF_MAX_CHANNEL; ++c)
                 if (!usedChannels[c] && stats.channels[c].total > stats.channels[best].total) best = c;
+            if (!stats.channels[best].total)
+            {
+                if (!i) {
+                    display.setCursor(3, 30);
+                    display.print(F("No packets yet"));
+                }
+                break;
+            }
             display.setCursor(3, 22 + i * 8);
             display.printf("%2u %5lu %2u %5lu", (unsigned)(best + 1), (unsigned long)stats.channels[best].total,
                            (unsigned)stats.channels[best].uniqueAps, (unsigned long)stats.channels[best].deauths);
@@ -232,13 +247,13 @@ void draw_mode_dashboard(const char *title, const SnifferSnapshot &stats)
         display.setCursor(3, 42); display.printf("SERIAL   %lu B", (unsigned long)stats.rawBytes);
         draw_footer(F("PCAP -> serial")); break;
     case SNIFF_DETECT_PWNAGOTCHI:
-        display.setCursor(3, 17); display.printf("DETECTIONS %lu", (unsigned long)stats.pwnagotchiHits);
+        display.setCursor(3, 17); display.printf("HINTS %lu", (unsigned long)stats.pwnagotchiHits);
         draw_recent_rows(stats, "No signature yet");
-        draw_footer(F("Passive scan")); break;
+        draw_footer(F("Unverified  OK: stop")); break;
     case SNIFF_DETECT_PINEAPPLE:
-        display.setCursor(3, 17); display.printf("HITS %lu", (unsigned long)stats.pineappleHits);
+        display.setCursor(3, 17); display.printf("HINTS %lu", (unsigned long)stats.pineappleHits);
         draw_recent_rows(stats, "No multi-SSID hints");
-        draw_footer(F("Scan  OK: stop")); break;
+        draw_footer(F("Unverified  OK: stop")); break;
     default:
         draw_sniffer_screen_impl(title, stats); return;
     }
@@ -312,7 +327,7 @@ void draw_beacon_list(const SnifferSnapshot &stats)
             continue;
         any = true;
         char row[22];
-        snprintf(row, sizeof(row), "%-12.12s %ddB C%u", entry.label,
+        snprintf(row, sizeof(row), "%-9.9s %ddB C%u", entry.label,
                  (int)entry.rssi, entry.channel);
         display.setCursor(2, 16 + i * 9);
         display.print(row);
@@ -320,7 +335,7 @@ void draw_beacon_list(const SnifferSnapshot &stats)
     if (!any)
     {
         display.setCursor(8, 28);
-        display.print(F("Waiting for beacons..."));
+        display.print(F("Waiting for beacons"));
     }
     draw_footer(F("UP/DN channel  OK stop"));
     display.display();

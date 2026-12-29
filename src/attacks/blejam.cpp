@@ -5,32 +5,46 @@
 #include <RF24.h>
 #include <WiFi.h>
 #include <esp32-hal-bt.h>
-#include <cstring>
 
 namespace
 {
     constexpr rf24_pa_dbm_e POWER_LEVELS[] = {
-        RF24_PA_MIN, RF24_PA_LOW, RF24_PA_HIGH, RF24_PA_MAX};
+        RF24_PA_MIN,
+        RF24_PA_LOW,
+        RF24_PA_HIGH,
+        RF24_PA_MAX};
     constexpr const char *POWER_NAMES[] = {"MIN", "LOW", "HIGH", "MAX"};
-    constexpr int POWER_LEVEL_COUNT = sizeof(POWER_LEVELS) / sizeof(POWER_LEVELS[0]);
+    constexpr int POWER_LEVEL_COUNT =
+        sizeof(POWER_LEVELS) / sizeof(POWER_LEVELS[0]);
 
     int selectedPower = 1; // Start at LOW
     bool radio1Connected = false;
-    bool radioConnected = false;
+    bool radio2Connected = false;
     bool blejamActive = false;
+
     wifi_mode_t previousWifiMode = WIFI_MODE_NULL;
     bool previousBluetoothRunning = false;
 
-    // BLE advertising channels map to nRF24 channel numbers 2, 26, and 80.
-    constexpr uint8_t BLE_ADV_CHANNELS[] = {2, 26, 80};
-    constexpr uint8_t BLE_ADV_CHANNEL_COUNT = sizeof(BLE_ADV_CHANNELS) / sizeof(BLE_ADV_CHANNELS[0]);
-    constexpr uint32_t HOP_INTERVAL_US = 100;
-    uint8_t junk[32];
-    uint8_t channelIndex = 0;
+    // Test mode: lock both radios on fixed channels so you can verify the
+    // carrier with a spectrum analyzer / SDR. Set to false for channel hopping.
+    constexpr bool TEST_FIXED_CHANNEL = true;
+
+    // BLE advertising channels map to nRF24 channels 2, 26, 80.
+    constexpr uint8_t BLE_ADV_CH[] = {2, 26, 80};
+    constexpr uint8_t BLE_ADV_CH_COUNT = sizeof(BLE_ADV_CH) / sizeof(BLE_ADV_CH[0]);
+    constexpr uint32_t HOP_INTERVAL_US = 200;
+
+    // Current channel for each radio. In fixed mode, radio1 sits on the first
+    // BLE advertising channel and radio2 on the last, so together they cover
+    // both ends of the band.
+    uint8_t ch1 = BLE_ADV_CH[0];               // 2
+    uint8_t ch2 = BLE_ADV_CH[BLE_ADV_CH_COUNT - 1]; // 80
 
     void apply_power()
     {
-        if (radioConnected)
+        if (radio1Connected)
+            radio1.setPALevel(POWER_LEVELS[selectedPower]);
+        if (radio2Connected)
             radio2.setPALevel(POWER_LEVELS[selectedPower]);
     }
 
@@ -48,31 +62,31 @@ namespace
         display.setCursor(8, 17);
         display.print(F("R1:"));
         display.print(radio1Connected ? F("OK") : F("FAIL"));
-        display.setCursor(72, 17);
+        display.setCursor(66, 17);
         display.print(F("R2:"));
-        display.print(radioConnected ? F("OK") : F("FAIL"));
+        display.print(radio2Connected ? F("OK") : F("FAIL"));
 
         display.drawRoundRect(8, 29, 112, 23, 3, SH110X_WHITE);
         display.setTextSize(2);
-        if (radioConnected)
+        if (radio1Connected || radio2Connected)
         {
             display.setCursor(43, 32);
             display.print(POWER_NAMES[selectedPower]);
         }
         else
         {
-            display.setCursor(34, 32);
-            display.print(F("NO R2"));
+            display.setCursor(16, 32);
+            display.print(F("NO RADIO"));
         }
 
         display.setTextSize(1);
         display.drawFastHLine(0, 54, SCREEN_WIDTH, SH110X_WHITE);
         display.setCursor(4, 57);
-        display.print(F("UP/DN change OK back"));
+        display.print(F("UP/DN change  OK back"));
         display.display();
     }
 
-    static void configure_rf(RF24 &radio, uint8_t channel)
+    void configure_rf(RF24 &radio, uint8_t channel)
     {
         radio.setAutoAck(false);
         radio.stopListening();
@@ -83,19 +97,48 @@ namespace
         radio.setChannel(channel);
     }
 
-}
+    // Enter constant-carrier mode on a radio (jamming).
+    void start_carrier(RF24 &radio, uint8_t channel)
+    {
+        radio.powerUp();
+        configure_rf(radio, channel);
+        radio.startConstCarrier(POWER_LEVELS[selectedPower], channel);
+    }
+
+    void stop_carrier(RF24 &radio)
+    {
+        radio.stopConstCarrier();
+        radio.powerDown();
+    }
+
+} // namespace
 
 void init_blejam()
 {
     selectedPower = 1;
+
+    // init_radio1()/init_radio() are idempotent enough to call again; they
+    // re-begin the SPI bus and re-issue powerDown(). If you already called
+    // check_radios_at_boot() in setup(), these will simply re-verify.
     radio1Connected = init_radio1();
-    radioConnected = init_radio();
-    channelIndex = 0;
+    radio2Connected = init_radio();
+
+    // If only one radio is present, degrade gracefully: put the working one
+    // on the middle advertising channel instead of locking it on an edge.
+    if (radio1Connected && !radio2Connected)
+        ch1 = BLE_ADV_CH[1];
+    else if (!radio1Connected && radio2Connected)
+        ch2 = BLE_ADV_CH[1];
+    else
+    {
+        ch1 = BLE_ADV_CH[0];
+        ch2 = BLE_ADV_CH[BLE_ADV_CH_COUNT - 1];
+    }
 
     Serial.print("BLEJAM init: R1=");
     Serial.print(radio1Connected ? "OK" : "FAIL");
     Serial.print(" R2=");
-    Serial.println(radioConnected ? "OK" : "FAIL");
+    Serial.println(radio2Connected ? "OK" : "FAIL");
 
     draw_power_screen();
 }
@@ -109,8 +152,14 @@ void change_blejam_power(int direction)
 
     apply_power();
 
-    if (blejamActive && radioConnected)
-        radio2.setPALevel(POWER_LEVELS[selectedPower], true);
+    // Re-enter carrier mode so the new PA level actually takes effect.
+    if (blejamActive)
+    {
+        if (radio1Connected)
+            radio1.startConstCarrier(POWER_LEVELS[selectedPower], ch1);
+        if (radio2Connected)
+            radio2.startConstCarrier(POWER_LEVELS[selectedPower], ch2);
+    }
 
     draw_power_screen();
 }
@@ -120,9 +169,9 @@ void start_blejam()
     if (blejamActive)
         return;
 
-    if (!radioConnected)
+    if (!radio1Connected && !radio2Connected)
     {
-        Serial.println("BLEJAM not started: no nRF24 radio detected");
+        Serial.println("BLEJAM not started: no nRF24 detected");
         draw_power_screen();
         return;
     }
@@ -135,19 +184,27 @@ void start_blejam()
     if (previousBluetoothRunning)
         btStop();
 
-    radio2.powerUp();
-    configure_rf(radio2, BLE_ADV_CHANNELS[channelIndex]);
-    std::memset(junk, 0xAA, sizeof(junk));
-    radio2.setPayloadSize(sizeof(junk));
-    Serial.println("R2 advertising-channel packet flooding started");
+    if (radio1Connected)
+    {
+        start_carrier(radio1, ch1);
+        Serial.print("R1 carrier started on ch ");
+        Serial.println(ch1);
+    }
+
+    if (radio2Connected)
+    {
+        start_carrier(radio2, ch2);
+        Serial.print("R2 carrier started on ch ");
+        Serial.println(ch2);
+    }
 
     blejamActive = true;
 }
 
 void perform_blejam()
 {
-    if (!blejamActive)
-        return;
+    if (!blejamActive || TEST_FIXED_CHANNEL)
+        return; // Carrier stays locked; hop logic skipped for testing.
 
     static uint32_t lastHop = 0;
     const uint32_t now = micros();
@@ -155,11 +212,18 @@ void perform_blejam()
         return;
     lastHop = now;
 
-    if (radioConnected)
+    if (radio1Connected)
     {
-        radio2.setChannel(BLE_ADV_CHANNELS[channelIndex]);
-        radio2.write(junk, sizeof(junk));
-        channelIndex = (channelIndex + 1) % BLE_ADV_CHANNEL_COUNT;
+        ch1 = (ch1 == BLE_ADV_CH[0]) ? BLE_ADV_CH[1] :
+              (ch1 == BLE_ADV_CH[1]) ? BLE_ADV_CH[2] : BLE_ADV_CH[0];
+        radio1.setChannel(ch1);
+    }
+
+    if (radio2Connected)
+    {
+        ch2 = (ch2 == BLE_ADV_CH[0]) ? BLE_ADV_CH[1] :
+              (ch2 == BLE_ADV_CH[1]) ? BLE_ADV_CH[2] : BLE_ADV_CH[0];
+        radio2.setChannel(ch2);
     }
 }
 
@@ -168,8 +232,10 @@ void stop_blejam()
     if (!blejamActive)
         return;
 
-    if (radioConnected)
-        radio2.powerDown();
+    if (radio1Connected)
+        stop_carrier(radio1);
+    if (radio2Connected)
+        stop_carrier(radio2);
 
     if (previousWifiMode != WIFI_MODE_NULL)
         WiFi.mode(previousWifiMode);
